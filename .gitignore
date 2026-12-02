@@ -1,0 +1,21 @@
+# 依赖与构建产物
+**/node_modules/
+**/dist/
+**/target/
+**/.tauri/
+
+# 本地运行数据（含 settings.json / vault.json / 待办导出）
+**/data/
+**/exports/
+
+# 日志、环境变量与本地配置
+*.log
+.env
+.env.*
+*.local
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

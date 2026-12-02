@@ -1,0 +1,276 @@
+import { invoke } from '@tauri-apps/api/core'
+import type { Todo, AppSettings } from './types'
+
+/** 浏览器预览（非 Tauri）下降级到 localStorage，便于无桌面环境调试与自动化测试 */
+const LOCAL_KEY = 'xqnote:preview-data'
+
+interface LocalData {
+  todos: Todo[]
+  settings: Partial<AppSettings>
+}
+
+function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+const memoryStorage = new Map<string, string>()
+
+function storageGet(key: string): string | null {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage.getItem(key)
+  } catch { /* 隐私模式下回退内存 */ }
+  return memoryStorage.get(key) ?? null
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value)
+      return
+    }
+  } catch { /* 隐私模式下回退内存 */ }
+  memoryStorage.set(key, value)
+}
+
+function storageRemove(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(key)
+      return
+    }
+  } catch { /* 隐私模式下回退内存 */ }
+  memoryStorage.delete(key)
+}
+
+function readLocal(): LocalData {
+  try {
+    const raw = storageGet(LOCAL_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LocalData>
+      return { todos: parsed.todos ?? [], settings: parsed.settings ?? {} }
+    }
+  } catch { /* 损坏数据按空处理 */ }
+  return { todos: [], settings: {} }
+}
+
+function writeLocal(data: LocalData): void {
+  storageSet(LOCAL_KEY, JSON.stringify(data))
+}
+
+export async function loadAll(): Promise<{ todos: Todo[]; settings: Partial<AppSettings> }> {
+  if (!isTauri()) {
+    const data = readLocal()
+    return { todos: data.todos, settings: data.settings }
+  }
+  return invoke('load_all')
+}
+
+export async function saveTodo(todo: Todo): Promise<Todo> {
+  if (!isTauri()) {
+    const data = readLocal()
+    const i = data.todos.findIndex((t) => t.id === todo.id)
+    if (i >= 0) data.todos[i] = todo
+    else data.todos.push(todo)
+    writeLocal(data)
+    return todo
+  }
+  return invoke('save_todo', { todo })
+}
+
+let localSeq = 0
+
+/** 子待办专用追加：服务端/本地生成唯一 id，只追加不覆盖 */
+export async function addSubTodo(parentId: string, title: string): Promise<Todo> {
+  if (!isTauri()) {
+    const data = readLocal()
+    const parent = data.todos.find((t) => t.id === parentId)
+    const now = Date.now()
+    const child: Todo = {
+      id: `sub-${now}-${++localSeq}`,
+      title: title.trim(),
+      description: '',
+      date: parent?.date ?? null,
+      time: null,
+      repeat: 'none',
+      color: null,
+      done: false,
+      parentId,
+      createdAt: now,
+      updatedAt: now,
+    }
+    data.todos.push(child)
+    writeLocal(data)
+    return child
+  }
+  return invoke('add_sub_todo', { parentId, title })
+}
+
+export async function deleteTodo(id: string, date: string | null): Promise<void> {
+  if (!isTauri()) {
+    const data = readLocal()
+    data.todos = data.todos.filter((t) => t.id !== id && t.parentId !== id)
+    writeLocal(data)
+    return
+  }
+  return invoke('delete_todo', { id, date })
+}
+
+export async function saveSettings(settings: AppSettings): Promise<void> {
+  if (!isTauri()) {
+    const data = readLocal()
+    data.settings = { ...settings }
+    writeLocal(data)
+    return
+  }
+  return invoke('save_settings', { settings })
+}
+
+export async function dataDir(): Promise<string> {
+  if (!isTauri()) return '浏览器预览模式（数据保存在 localStorage）'
+  return invoke('data_dir')
+}
+
+export async function changeDataDir(newDir: string): Promise<void> {
+  if (!isTauri()) {
+    const data = readLocal()
+    data.settings = { ...data.settings, previewDataDir: newDir }
+    writeLocal(data)
+    return
+  }
+  return invoke('change_data_dir', { newDir })
+}
+
+export async function setAutostart(enabled: boolean): Promise<void> {
+  if (!isTauri()) return
+  return invoke('set_autostart', { enabled })
+}
+
+export type ExportFormat = 'md' | 'csv' | 'html' | 'txt'
+
+export async function exportTodos(fmt: ExportFormat, from?: string | null, to?: string | null): Promise<string> {
+  if (!isTauri()) {
+    const { todos } = readLocal()
+    const rows = todos
+      .filter((t) => !t.date || ((!from || t.date >= from) && (!to || t.date <= to)))
+      .map((t) => `- [${t.done ? 'x' : ' '}] ${t.title} (${t.date ?? '收集箱'})`)
+      .join('\n')
+    return `预览导出（${fmt}）\n${rows}`
+  }
+  return invoke('export_todos', { fmt, from: from ?? null, to: to ?? null })
+}
+
+export async function aiReport(baseUrl: string, apiKey: string, model: string, prompt: string): Promise<string> {
+  if (!isTauri()) throw new Error('浏览器预览模式不支持 AI 周报，请在桌面端使用')
+  return invoke('ai_report', { baseUrl, apiKey, model, prompt })
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+/** 流式 AI 对话：Rust 逐块推送 delta，前端在这里拼给调用方 */
+export async function aiChatStream(
+  messages: ChatMessage[],
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  onDelta: (delta: string) => void,
+): Promise<void> {
+  if (!isTauri()) throw new Error('浏览器预览模式不支持 AI 对话，请在桌面端使用')
+  const { Channel, invoke: tauriInvoke } = await import('@tauri-apps/api/core')
+  const channel = new Channel<string>()
+  channel.onmessage = (msg) => onDelta(msg)
+  await tauriInvoke('ai_chat_stream', {
+    baseUrl: baseUrl.replace(/\/$/, ''),
+    apiKey,
+    model,
+    messages,
+    onChunk: channel,
+  })
+}
+
+export async function testAiConnection(baseUrl: string, apiKey: string, model: string): Promise<string> {
+  if (!isTauri()) throw new Error('浏览器预览模式不支持连通性测试，请在桌面端使用')
+  return invoke('ai_test_connection', { baseUrl, apiKey, model })
+}
+
+/** 唤起主窗口（与托盘菜单共用 Rust 侧逻辑，含最小化还原） */
+export async function showMainWindow(): Promise<void> {
+  if (!isTauri()) return
+  return invoke('show_main_window')
+}
+
+/** 唤起独立总览窗口（预览环境退化为新标签页） */
+export async function showOverviewWindow(): Promise<void> {
+  if (!isTauri()) {
+    try {
+      window.open('/?window=overview', '_blank')
+    } catch { /* 浏览器预览忽略 */ }
+    return
+  }
+  return invoke('show_overview_window')
+}
+
+/** 唤起独立 AI 周报对话窗口（标题栏按钮；预览环境退化为新标签页） */
+export async function showAIWindow(): Promise<void> {
+  if (!isTauri()) {
+    try {
+      window.open('/?window=ai', '_blank')
+    } catch { /* 浏览器预览忽略 */ }
+    return
+  }
+  return invoke('show_ai_window')
+}
+
+/** 唤起独立密码箱窗口（预览环境退化为新标签页） */
+export async function showVaultWindow(): Promise<void> {
+  if (!isTauri()) {
+    try {
+      window.open('/?window=vault', '_blank')
+    } catch { /* 浏览器预览忽略 */ }
+    return
+  }
+  return invoke('show_vault_window')
+}
+
+/** 设置页拖动透明度时实时预览：广播给浮窗窗口，无需等保存落盘 */
+export async function previewFloatingOpacity(opacity: number): Promise<void> {
+  if (!isTauri()) return
+  try {
+    const { emit } = await import('@tauri-apps/api/event')
+    await emit('xqnote:floating-opacity', opacity)
+  } catch { /* 预览环境忽略 */ }
+}
+
+export async function notify(title: string, body: string): Promise<void> {
+  if (!isTauri()) return
+  return invoke('notify', { title, body })
+}
+
+// ---------------------------------------------------------------------------
+// 密码箱：只传输/存储前端加密后的密文，密码与明文绝不经过这里
+// ---------------------------------------------------------------------------
+
+const VAULT_LOCAL_KEY = 'xqnote:preview-vault'
+
+export async function loadVault(): Promise<string | null> {
+  if (!isTauri()) return storageGet(VAULT_LOCAL_KEY)
+  return invoke('vault_load')
+}
+
+export async function saveVault(content: string): Promise<void> {
+  if (!isTauri()) {
+    storageSet(VAULT_LOCAL_KEY, content)
+    return
+  }
+  return invoke('vault_save', { content })
+}
+
+export async function clearVault(): Promise<void> {
+  if (!isTauri()) {
+    storageRemove(VAULT_LOCAL_KEY)
+    return
+  }
+  return invoke('vault_clear')
+}
