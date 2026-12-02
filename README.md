@@ -27,7 +27,7 @@
 - **数据**：按年月 JSON 分片，支持导出 Markdown/CSV/HTML/TXT、剪贴板导入、更改数据目录
 - **系统集成**：托盘菜单、开机自启、全局快捷键 `Ctrl+Alt+Shift+A/W/F`
 
-> 完整操作见 [`../docs/操作手册.md`](../docs/操作手册.md)。
+> 完整操作见 [`docs/操作手册.md`](docs/操作手册.md)。
 
 ## 界面入口速览
 
@@ -58,6 +58,7 @@
 前置条件：Node.js、Rust（MSVC toolchain）、Windows WebView2。
 
 ```bash
+cd XQnote
 npm install
 npm run dev          # 仅 Vite 前端预览
 npm run tauri dev    # Tauri 桌面端开发
@@ -66,6 +67,7 @@ npm run tauri dev    # Tauri 桌面端开发
 生产构建 / 打包：
 
 ```bash
+cd XQnote
 npm run build        # vue-tsc 类型检查 + Vite 生产构建
 npm run tauri build  # 生成 NSIS 安装器
 ```
@@ -80,16 +82,17 @@ npm run tauri build
 ## 自动化验证
 
 ```bash
+cd XQnote
 npm test                         # Vitest 前端测试（96 项）
 cd src-tauri && cargo test --lib # Rust 测试（18 项）
 ```
 
 ## 文档
 
-- [产品介绍](../docs/产品介绍.md)
-- [需求设计](../docs/需求设计.md)
-- [架构设计](../docs/架构设计-v0.1.md)
-- [操作手册](../docs/操作手册.md)
+- [产品介绍](docs/产品介绍.md)
+- [需求设计](docs/需求设计.md)
+- [架构设计](docs/架构设计-v0.1.md)
+- [操作手册](docs/操作手册.md)
 
 > 每次功能调整后，必须同步更新上述需求与架构文档，保持需求、设计、实现一致。
 
