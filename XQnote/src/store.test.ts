@@ -139,6 +139,32 @@ describe('store actions', () => {
     expect(store.todos).toHaveLength(2)
   })
 
+  it('importItems 重建父子关系并跳过重复项', async () => {
+    store.todos.push(makeTodo({ title: '已有', date: today, time: null }))
+    const result = await actions.importItems(
+      [
+        { title: '已有', done: false, date: today, time: null },
+        { title: '父', done: false, date: today, time: null, sourceKey: 'p' },
+        { title: '子', done: false, date: today, time: null, sourceKey: 'c', parentKey: 'p' },
+      ],
+      null,
+      { skipDuplicates: true },
+    )
+    expect(result.skipped).toBe(1)
+    expect(result.created.map((t) => t.title)).toEqual(['父', '子'])
+    expect(result.created[1].parentId).toBe(result.created[0].id)
+    expect(store.todos).toHaveLength(3)
+  })
+
+  it('importItems 收集箱条目不使用回退日期', async () => {
+    const result = await actions.importItems(
+      [{ title: '想法', done: false, date: null, time: null, inbox: true }],
+      today,
+      { skipDuplicates: false },
+    )
+    expect(result.created[0].date).toBeNull()
+  })
+
   it('updateSettings 保存设置并同步自启开关', async () => {
     store.settings.autoStart = true
     await actions.updateSettings()

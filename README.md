@@ -1,13 +1,13 @@
 # XQnote
 
-免登录、纯本地的 Windows 桌面待办与密码箱工具。基于 **Tauri 2 + Vue 3 + TypeScript + Vite**，当前版本 **v1.0.0**。
+免登录、纯本地的 Windows 桌面待办与密码箱工具。基于 **Tauri 2 + Vue 3 + TypeScript + Vite**，当前版本 **v1.0.1**。
 
 ## 安装
 
 安装包（v1.0，x64）：
 
 - GitHub Releases：`https://github.com/Shaw529/XQnote/releases`
-- 文件名：`XQnote_1.0.0_x64-setup.exe`
+- 文件名：`XQnote_1.0.1_x64-setup.exe`
 
 双击安装即可。启动后主窗口默认隐藏，从系统托盘图标或全局快捷键唤起；`×` 按钮是收进托盘，真正退出请用托盘菜单的「退出」。升级安装不会覆盖用户数据。
 
@@ -24,7 +24,7 @@
 - **密码箱**：PBKDF2-HMAC-SHA256（10 万次）+ AES-256-GCM，密文落盘；独立窗口、虚拟全键盘、自动保存、修改密码、清空重建
 - **番茄钟 / 倒计时**：主窗口快捷入口，自定义时长与提醒
 - **外观**：9 套皮肤 × 浅/深色 + 自定义本地图片背景（≤8MB），中英文切换
-- **数据**：按年月 JSON 分片，支持导出 Markdown/CSV/HTML/TXT、剪贴板导入、更改数据目录
+- **数据**：按年月 JSON 分片，支持导出 Markdown/CSV/HTML/TXT、粘贴/文件/拖拽导入（可读回四种导出格式）、更改数据目录
 - **系统集成**：托盘菜单、开机自启、全局快捷键 `Ctrl+Alt+Shift+A/W/F`
 
 > 完整操作见 [`docs/操作手册.md`](docs/操作手册.md)。
@@ -83,7 +83,7 @@ npm run tauri build
 
 ```bash
 cd XQnote
-npm test                         # Vitest 前端测试（96 项）
+npm test                         # Vitest 前端测试（104 项）
 cd src-tauri && cargo test --lib # Rust 测试（18 项）
 ```
 

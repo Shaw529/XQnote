@@ -101,14 +101,58 @@ export const actions = {
     }
   },
 
-  async importLines(lines: ParsedLine[], fallbackDate: string | null) {
-    const created: Todo[] = []
+  /**
+   * 导入解析结果：生成新 id、按来源 id 重建父子关系，并可选跳过重复项。
+   * 重复判定使用规范化后的「标题 + 日期 + 时间」。
+   */
+  async importItems(
+    lines: ParsedLine[],
+    fallbackDate: string | null,
+    opts: { skipDuplicates?: boolean } = {},
+  ): Promise<{ created: Todo[]; skipped: number }> {
+    const skipDuplicates = opts.skipDuplicates !== false
+    const keyOf = (title: string, date: string | null, time: string | null) =>
+      `${title.trim().toLowerCase()}\u0000${date ?? ''}\u0000${time ?? ''}`
+
+    const existing = new Set(store.todos.map((t) => keyOf(t.title, t.date, t.time)))
+    const seen = new Set<string>()
+    const idMap = new Map<string, string>()
+    const pending: Array<{ todo: Todo; line: ParsedLine }> = []
+    let skipped = 0
+
     for (const line of lines) {
-      const t = parsedToTodo(line, fallbackDate)
-      store.todos.push(t)
-      await persist(t)
-      created.push(t)
+      const todo = parsedToTodo(line, fallbackDate)
+      if (!todo.title.trim()) {
+        skipped++
+        continue
+      }
+      const key = keyOf(todo.title, todo.date, todo.time)
+      if (skipDuplicates && (existing.has(key) || seen.has(key))) {
+        skipped++
+        continue
+      }
+      seen.add(key)
+      if (line.sourceKey) idMap.set(line.sourceKey, todo.id)
+      pending.push({ todo, line })
     }
+
+    // 第二遍：父项可能排在任何位置，统一按来源 id 映射为新 id
+    for (const { todo, line } of pending) {
+      if (line.parentKey) todo.parentId = idMap.get(line.parentKey) ?? null
+    }
+
+    const created: Todo[] = []
+    for (const { todo } of pending) {
+      store.todos.push(todo)
+      await persist(todo)
+      created.push(todo)
+    }
+    return { created, skipped }
+  },
+
+  /** 旧接口：保留返回创建列表的行为，供剪贴板快捷导入使用 */
+  async importLines(lines: ParsedLine[], fallbackDate: string | null) {
+    const { created } = await actions.importItems(lines, fallbackDate, { skipDuplicates: false })
     return created
   },
 
