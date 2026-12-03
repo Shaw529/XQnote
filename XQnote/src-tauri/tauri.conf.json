@@ -28,6 +28,7 @@
         "title": "XQnote 浮窗",
         "width": 96,
         "height": 96,
+        "visible": false,
         "alwaysOnTop": true,
         "decorations": false,
         "resizable": false,

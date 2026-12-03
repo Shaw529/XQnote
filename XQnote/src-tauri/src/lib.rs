@@ -13,6 +13,40 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use state::AppState;
 
+/// 浮窗默认贴主屏右上角：以物理像素计算，并按 DPI 留出 16dp 边距
+fn position_floating_top_right(app: &tauri::AppHandle) {
+    let Some(win) = app.get_webview_window("floating") else {
+        return;
+    };
+    let Ok(Some(monitor)) = app.primary_monitor() else {
+        return;
+    };
+    let Ok(size) = win.outer_size() else {
+        return;
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let margin = (16.0 * scale).round() as i32;
+    let (x, y) = top_right_position(
+        monitor.position().x,
+        monitor.position().y,
+        monitor.size().width,
+        size.width,
+        margin,
+    );
+    let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    let _ = win.show();
+}
+
+fn top_right_position(
+    monitor_x: i32,
+    monitor_y: i32,
+    monitor_w: u32,
+    win_w: u32,
+    margin: i32,
+) -> (i32, i32) {
+    (monitor_x + monitor_w as i32 - win_w as i32 - margin, monitor_y + margin)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 状态必须在窗口创建前注册：Tauri 先按配置创建窗口并加载前端，
@@ -51,6 +85,9 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.hide();
             }
+
+            // 浮窗默认出现在主屏右上角（配置里先隐藏，避免左上角闪一下）
+            position_floating_top_right(app.handle());
 
             // 托盘菜单
             let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
@@ -167,5 +204,17 @@ pub(crate) fn show_main(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::top_right_position;
+
+    #[test]
+    fn places_floating_at_top_right_with_margin() {
+        assert_eq!(top_right_position(0, 0, 1920, 96, 16), (1808, 16));
+        assert_eq!(top_right_position(-1920, 0, 1920, 96, 16), (-112, 16));
+        assert_eq!(top_right_position(0, -200, 2560, 96, 24), (2440, -176));
     }
 }
