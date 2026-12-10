@@ -149,6 +149,8 @@ describe('AI 周报对话窗口', () => {
 
     await wrapper.findAll('.model-item input')[1].setValue(true)
     await flushPromises()
+    await wrapper.find('.save-btn').trigger('click')
+    await flushPromises()
     expect(store.settings.aiModels).toEqual(['gpt-4o-mini', 'gpt-4o'])
 
     await wrapper.find('.model-picker').setValue('gpt-4o')
@@ -165,6 +167,8 @@ describe('AI 周报对话窗口', () => {
     await wrapper.find('button[aria-label="AI 配置"]').trigger('click')
 
     await wrapper.find('.config-protocol').setValue('anthropic')
+    await flushPromises()
+    await wrapper.find('.save-btn').trigger('click')
     await flushPromises()
     expect(store.settings.aiProtocol).toBe('anthropic')
     expect(store.settings.aiBaseUrl).toBe('https://api.anthropic.com')
@@ -183,6 +187,8 @@ describe('AI 周报对话窗口', () => {
 
     await wrapper.find('.config-manual-model').setValue('my-model')
     await wrapper.find('.add-model-btn').trigger('click')
+    await flushPromises()
+    await wrapper.find('.save-btn').trigger('click')
     await flushPromises()
     expect(store.settings.aiModels).toContain('my-model')
   })
@@ -203,6 +209,8 @@ describe('AI 周报对话窗口', () => {
     expect(store.settings.aiPrompt).toBe('新模板：{items}')
 
     await wrapper.find('.reset-btn').trigger('click')
+    await flushPromises()
+    await wrapper.find('.save-btn').trigger('click')
     await flushPromises()
     expect(store.settings.aiPrompt).toContain('本周已完成待办')
   })
