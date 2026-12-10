@@ -6,11 +6,22 @@ vi.mock('../api', () => ({
   saveSettings: vi.fn(async () => undefined),
   setAutostart: vi.fn(async () => undefined),
   aiChatStream: vi.fn(
-    async (_messages: unknown, _base: string, _key: string, _model: string, onDelta: (s: string) => void) => {
+    async (
+      _protocol: string,
+      _messages: unknown,
+      _base: string,
+      _key: string,
+      _model: string,
+      onDelta: (s: string) => void,
+    ) => {
       onDelta('周')
       onDelta('报内容')
     },
   ),
+  aiListModels: vi.fn(async () => [
+    { id: 'gpt-4o-mini', label: 'gpt-4o-mini' },
+    { id: 'gpt-4o', label: 'gpt-4o' },
+  ]),
   testAiConnection: vi.fn(async () => 'deepseek-chat'),
 }))
 
@@ -28,7 +39,7 @@ function doneTodo(id: string, title: string, date: string) {
 
 function lastPrompt(): string {
   const calls = vi.mocked(api.aiChatStream).mock.calls
-  const history = calls[calls.length - 1][0] as Array<{ role: string; content: string }>
+  const history = calls[calls.length - 1][1] as Array<{ role: string; content: string }>
   return history[history.length - 1].content
 }
 
@@ -39,13 +50,15 @@ describe('AI 周报对话窗口', () => {
     store.settings = defaultSettings()
     store.settings.aiBaseUrl = 'https://api.example.com/v1'
     store.settings.aiApiKey = 'sk-test'
+    store.settings.aiProtocol = 'openai'
     store.settings.aiModel = 'gpt-4o-mini'
+    store.settings.aiModels = ['gpt-4o-mini']
     store.settings.aiPrompt = '自定义总结：{items}（{from}~{to}）'
     store.today = '2026-11-27'
     store.loaded = true
     localStorage.removeItem(HISTORY_KEY)
     vi.mocked(api.aiChatStream).mockImplementation(
-      async (_messages, _base, _key, _model, onDelta) => {
+      async (_protocol, _messages, _base, _key, _model, onDelta) => {
         onDelta('周')
         onDelta('报内容')
       },
@@ -121,25 +134,57 @@ describe('AI 周报对话窗口', () => {
     expect(wrapper.text()).toContain('周报内容')
   })
 
-  it('配置抽屉可自动填充供应商、保存并测试连通性', async () => {
+  it('加载模型后多选、切换当前模型并测试连通性', async () => {
     const wrapper = mount(AIChat)
     await wrapper.find('button[aria-label="AI 配置"]').trigger('click')
     expect(wrapper.find('.config-drawer').exists()).toBe(true)
 
     await wrapper.find('.config-key').setValue('sk-new')
-    await wrapper.find('.save-btn').trigger('click')
+    await wrapper.find('.refresh-models-btn').trigger('click')
     await flushPromises()
-    expect(store.settings.aiApiKey).toBe('sk-new')
-    expect(api.saveSettings).toHaveBeenCalled()
 
-    await wrapper.find('.config-drawer select').setValue('deepseek')
+    expect(api.aiListModels).toHaveBeenCalledWith('openai', 'https://api.example.com/v1', 'sk-new')
+    expect(wrapper.findAll('.model-item')).toHaveLength(2)
+    expect(wrapper.find('.config-drawer').text()).toContain('已选 1 个')
+
+    await wrapper.findAll('.model-item input')[1].setValue(true)
     await flushPromises()
-    expect(store.settings.aiBaseUrl).toBe('https://api.deepseek.com/v1')
-    expect(store.settings.aiModel).toBe('deepseek-chat')
+    expect(store.settings.aiModels).toEqual(['gpt-4o-mini', 'gpt-4o'])
+
+    await wrapper.find('.model-picker').setValue('gpt-4o')
+    await flushPromises()
+    expect(store.settings.aiModel).toBe('gpt-4o')
 
     await wrapper.find('.test-btn').trigger('click')
     await flushPromises()
     expect(wrapper.find('.config-drawer').text()).toContain('连接成功：deepseek-chat')
+  })
+
+  it('切换协议自动切换默认地址并清空旧模型选择', async () => {
+    const wrapper = mount(AIChat)
+    await wrapper.find('button[aria-label="AI 配置"]').trigger('click')
+
+    await wrapper.find('.config-protocol').setValue('anthropic')
+    await flushPromises()
+    expect(store.settings.aiProtocol).toBe('anthropic')
+    expect(store.settings.aiBaseUrl).toBe('https://api.anthropic.com')
+    expect(store.settings.aiModels).toEqual([])
+    expect(wrapper.find('.config-provider').text()).toContain('Anthropic Claude')
+  })
+
+  it('模型加载失败时显示错误，可手动添加模型', async () => {
+    vi.mocked(api.aiListModels).mockRejectedValueOnce(new Error('HTTP 401'))
+    const wrapper = mount(AIChat)
+    await wrapper.find('button[aria-label="AI 配置"]').trigger('click')
+
+    await wrapper.find('.refresh-models-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.config-drawer').text()).toContain('HTTP 401')
+
+    await wrapper.find('.config-manual-model').setValue('my-model')
+    await wrapper.find('.add-model-btn').trigger('click')
+    await flushPromises()
+    expect(store.settings.aiModels).toContain('my-model')
   })
 
   it('AI 配置按页签分离，提示词在独立页签编辑', async () => {

@@ -1,3 +1,4 @@
+mod ai;
 mod commands;
 mod model;
 mod scheduler;
@@ -183,8 +184,9 @@ pub fn run() {
             commands::set_autostart,
             commands::export_todos,
             commands::ai_report,
-            commands::ai_test_connection,
-            commands::ai_chat_stream,
+            ai::ai_list_models,
+            ai::ai_test_connection,
+            ai::ai_chat_stream,
             commands::show_ai_window,
             commands::show_overview_window,
             commands::show_vault_window,

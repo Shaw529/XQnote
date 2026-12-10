@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { store, actions, applyTheme } from '../store'
 import { applyLanguage, t } from '../i18n'
-import type { AppSettings } from '../types'
+import type { AppSettings, AiProtocol } from '../types'
 import * as api from '../api'
-import type { ChatMessage } from '../api'
+import type { ChatMessage, AiModel } from '../api'
 import AppIcon from '../components/AppIcon.vue'
-import { AI_PROVIDERS, CUSTOM_PROVIDER, providerFromBaseUrl, modelsFor } from '../utils/aiProviders'
+import {
+  AI_PROTOCOLS,
+  CUSTOM_PROVIDER,
+  providerFromBaseUrl,
+  providersForProtocol,
+  defaultBaseUrl,
+} from '../utils/aiProviders'
 import { DEFAULT_WEEKLY_PROMPT, buildWeeklyPrompt } from '../utils/aiPrompt'
 import { monthRange, shiftDate, weekRange } from '../utils/date'
 
@@ -53,7 +59,14 @@ const customTo = ref('')
 
 const periods: Period[] = ['week', 'lastWeek', 'month', 'custom']
 
-const configured = computed(() => !!store.settings.aiBaseUrl && !!store.settings.aiApiKey)
+const configured = computed(() => !!store.settings.aiBaseUrl && !!store.settings.aiApiKey && !!store.settings.aiModel)
+
+/** 当前可用模型：优先已勾选列表，兼容旧配置只有 aiModel */
+const currentModels = computed(() => {
+  const selected = (store.settings.aiModels ?? []).filter(Boolean)
+  if (selected.length) return selected
+  return store.settings.aiModel ? [store.settings.aiModel] : []
+})
 
 const range = computed(() => {
   const today = store.today
@@ -108,10 +121,11 @@ async function stream() {
 
   try {
     await api.aiChatStream(
+      store.settings.aiProtocol ?? 'openai',
       history,
       store.settings.aiBaseUrl!.replace(/\/$/, ''),
       store.settings.aiApiKey!,
-      store.settings.aiModel || 'gpt-4o-mini',
+      store.settings.aiModel!,
       (delta) => {
         received = true
         messages.value[index].content += delta
@@ -126,6 +140,13 @@ async function stream() {
     streaming.value = false
     void scrollToBottom()
   }
+}
+
+/** 顶部当前模型下拉：切换后立即保存，下一次对话生效 */
+async function switchModel(model: string) {
+  if (!model || model === store.settings.aiModel) return
+  store.settings.aiModel = model
+  await actions.updateSettings()
 }
 
 function sendText(text: string, display?: string) {
@@ -168,43 +189,142 @@ type ConfigTab = 'provider' | 'prompt'
 const configTab = ref<ConfigTab>('provider')
 const configTabs: ConfigTab[] = ['provider', 'prompt']
 const draft = ref<AppSettings>({ ...store.settings })
-const providerId = ref(providerFromBaseUrl(draft.value.aiBaseUrl)?.id ?? CUSTOM_PROVIDER)
-const modelOptions = ref<string[]>(modelsFor(providerId.value))
+const providerId = ref(providerFromBaseUrl(draft.value.aiBaseUrl, draft.value.aiProtocol)?.id ?? CUSTOM_PROVIDER)
+const availableModels = ref<AiModel[]>([])
+const modelFilter = ref('')
+const loadingModels = ref(false)
+const modelError = ref('')
+const manualModel = ref('')
 const testing = ref(false)
 const testResult = ref('')
 const testOk = ref(false)
 const saveState = ref('')
+let loadTimer: number | null = null
+let loadSeq = 0
+
+const protocol = computed(() => draft.value.aiProtocol ?? 'openai')
+const protocolOptions = computed(() =>
+  AI_PROTOCOLS.map((p) => ({ ...p, label: t(`protocol_${p.id}`) })),
+)
+const protocolProviders = computed(() => providersForProtocol(protocol.value))
+const filteredModels = computed(() => {
+  const q = modelFilter.value.trim().toLowerCase()
+  const list = q
+    ? availableModels.value.filter(
+        (m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q),
+      )
+    : availableModels.value
+  return list.slice(0, 200)
+})
+const selectedCount = computed(() => (draft.value.aiModels ?? []).length)
+
+function isModelSelected(id: string): boolean {
+  return (draft.value.aiModels ?? []).includes(id)
+}
+
+function scheduleLoadModels() {
+  if (loadTimer) window.clearTimeout(loadTimer)
+  if (!draft.value.aiBaseUrl?.trim() || !draft.value.aiApiKey?.trim()) return
+  loadTimer = window.setTimeout(() => void loadModels(), 800)
+}
+
+async function loadModels() {
+  const baseUrl = draft.value.aiBaseUrl?.trim()
+  const apiKey = draft.value.aiApiKey?.trim()
+  if (!baseUrl || !apiKey) return
+  const seq = ++loadSeq
+  loadingModels.value = true
+  modelError.value = ''
+  try {
+    const list = await api.aiListModels(protocol.value, baseUrl, apiKey)
+    if (seq !== loadSeq) return
+    availableModels.value = list
+    if (!list.length) {
+      modelError.value = t('noModels')
+      return
+    }
+    const selected = (draft.value.aiModels ?? []).filter((id) => list.some((m) => m.id === id))
+    if (!selected.length) {
+      const current = draft.value.aiModel && list.some((m) => m.id === draft.value.aiModel)
+        ? draft.value.aiModel
+        : list[0].id
+      selected.push(current)
+    }
+    draft.value.aiModels = selected
+    if (!draft.value.aiModel || !selected.includes(draft.value.aiModel)) {
+      draft.value.aiModel = selected[0]
+    }
+    await saveConfig()
+  } catch (e) {
+    if (seq !== loadSeq) return
+    modelError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (seq === loadSeq) loadingModels.value = false
+  }
+}
+
+function applyProtocol(id: AiProtocol) {
+  draft.value.aiProtocol = id
+  availableModels.value = []
+  modelError.value = ''
+  modelFilter.value = ''
+  const preset = providersForProtocol(id)[0]
+  providerId.value = preset?.id ?? CUSTOM_PROVIDER
+  draft.value.aiBaseUrl = preset?.baseUrl ?? defaultBaseUrl(id)
+  draft.value.aiModels = []
+  draft.value.aiModel = ''
+  testResult.value = ''
+  void saveConfig()
+  scheduleLoadModels()
+}
 
 function applyProvider(id: string, persist = true) {
   providerId.value = id
-  modelOptions.value = modelsFor(id)
   testResult.value = ''
-  const preset = AI_PROVIDERS.find((p) => p.id === id)
+  const preset = providersForProtocol(protocol.value).find((p) => p.id === id)
   if (preset) {
     draft.value.aiBaseUrl = preset.baseUrl
-    draft.value.aiModel = preset.models[0]
+    draft.value.aiModels = []
+    draft.value.aiModel = ''
+    availableModels.value = []
   }
-  if (persist) void saveConfig()
+  if (persist) {
+    void saveConfig()
+    scheduleLoadModels()
+  }
 }
 
 watch(
   () => draft.value.aiBaseUrl,
   (url) => {
-    const found = providerFromBaseUrl(url)
-    if (found && found.id !== providerId.value) applyProvider(found.id, false)
-    else if (!found && providerId.value !== CUSTOM_PROVIDER) {
-      providerId.value = CUSTOM_PROVIDER
-      modelOptions.value = []
-    }
+    const found = providerFromBaseUrl(url, protocol.value)
+    if (found && found.id !== providerId.value) providerId.value = found.id
+    else if (!found && providerId.value !== CUSTOM_PROVIDER) providerId.value = CUSTOM_PROVIDER
   },
 )
 
+watch(
+  [() => draft.value.aiProtocol, () => draft.value.aiBaseUrl, () => draft.value.aiApiKey],
+  scheduleLoadModels,
+)
+
+watch(configOpen, (open) => {
+  if (open) scheduleLoadModels()
+})
+
 async function saveConfig() {
+  const models = [...new Set((draft.value.aiModels ?? []).filter(Boolean))]
+  let model = draft.value.aiModel ?? ''
+  if (!model || !models.includes(model)) model = models[0] ?? model
+  draft.value.aiModels = models
+  draft.value.aiModel = model
   store.settings = {
     ...store.settings,
+    aiProtocol: draft.value.aiProtocol ?? 'openai',
     aiBaseUrl: draft.value.aiBaseUrl,
     aiApiKey: draft.value.aiApiKey,
-    aiModel: draft.value.aiModel,
+    aiModel: model,
+    aiModels: models,
     aiPrompt: draft.value.aiPrompt,
   }
   applyTheme()
@@ -221,7 +341,13 @@ async function testConnection() {
   testing.value = true
   testResult.value = ''
   try {
-    const res = await api.testAiConnection(draft.value.aiBaseUrl ?? '', draft.value.aiApiKey ?? '', draft.value.aiModel ?? '')
+    const model = draft.value.aiModel || draft.value.aiModels?.[0] || ''
+    const res = await api.testAiConnection(
+      protocol.value,
+      draft.value.aiBaseUrl ?? '',
+      draft.value.aiApiKey ?? '',
+      model,
+    )
     testOk.value = true
     testResult.value = t('connectionOk', { model: res })
   } catch (e) {
@@ -232,6 +358,43 @@ async function testConnection() {
   }
 }
 
+function toggleModel(id: string) {
+  const set = new Set(draft.value.aiModels ?? [])
+  if (set.has(id)) set.delete(id)
+  else set.add(id)
+  draft.value.aiModels = [...set]
+  if (!draft.value.aiModel || !set.has(draft.value.aiModel)) {
+    draft.value.aiModel = draft.value.aiModels[0] ?? ''
+  }
+  void saveConfig()
+}
+
+function selectAllFiltered() {
+  const set = new Set(draft.value.aiModels ?? [])
+  for (const model of filteredModels.value) set.add(model.id)
+  draft.value.aiModels = [...set]
+  if (!draft.value.aiModel) draft.value.aiModel = draft.value.aiModels[0] ?? ''
+  void saveConfig()
+}
+
+function clearModels() {
+  draft.value.aiModels = []
+  draft.value.aiModel = ''
+  void saveConfig()
+}
+
+function addManualModel() {
+  const id = manualModel.value.trim()
+  if (!id) return
+  if (!availableModels.value.some((m) => m.id === id)) {
+    availableModels.value.push({ id, label: id })
+  }
+  if (!isModelSelected(id)) draft.value.aiModels = [...(draft.value.aiModels ?? []), id]
+  if (!draft.value.aiModel) draft.value.aiModel = id
+  manualModel.value = ''
+  void saveConfig()
+}
+
 function resetPrompt() {
   draft.value.aiPrompt = DEFAULT_WEEKLY_PROMPT
   void saveConfig()
@@ -239,14 +402,24 @@ function resetPrompt() {
 
 // 其他窗口改动设置时同步配置草稿（编辑中不打断）
 watch(
-  () => [store.settings.aiBaseUrl, store.settings.aiApiKey, store.settings.aiModel, store.settings.aiPrompt],
+  () => [
+    store.settings.aiProtocol,
+    store.settings.aiBaseUrl,
+    store.settings.aiApiKey,
+    store.settings.aiModel,
+    store.settings.aiModels,
+    store.settings.aiPrompt,
+  ],
   () => {
     if (configOpen.value) return
     draft.value = { ...store.settings }
-    providerId.value = providerFromBaseUrl(draft.value.aiBaseUrl)?.id ?? CUSTOM_PROVIDER
-    modelOptions.value = modelsFor(providerId.value)
+    providerId.value = providerFromBaseUrl(draft.value.aiBaseUrl, draft.value.aiProtocol)?.id ?? CUSTOM_PROVIDER
   },
 )
+
+onUnmounted(() => {
+  if (loadTimer) window.clearTimeout(loadTimer)
+})
 
 onMounted(() => {
   applyTheme()
@@ -300,6 +473,16 @@ onMounted(() => {
         <input type="date" v-model="customTo" :aria-label="t('to')" />
       </template>
       <div class="spacer" />
+      <select
+        v-if="currentModels.length"
+        class="model-picker"
+        :value="store.settings.aiModel || ''"
+        :aria-label="t('currentModel')"
+        @change="switchModel(($event.target as HTMLSelectElement).value)"
+      >
+        <option v-for="model in currentModels" :key="model" :value="model">{{ model }}</option>
+      </select>
+      <span v-else class="hint model-warning">{{ t('needModel') }}</span>
       <button class="primary generate-btn" :disabled="!canGenerate" @click="generateReport">
         <AppIcon name="sparkles" :size="15" />
         {{ streaming ? t('streaming') : t('generate') }}
@@ -365,32 +548,78 @@ onMounted(() => {
 
       <template v-if="configTab === 'provider'">
         <div class="set-row">
+          <label>{{ t('protocol') }}</label>
+          <select
+            class="config-protocol"
+            :value="draft.aiProtocol ?? 'openai'"
+            @change="applyProtocol(($event.target as HTMLSelectElement).value as AiProtocol)"
+          >
+            <option v-for="p in protocolOptions" :key="p.id" :value="p.id">{{ p.label }}</option>
+          </select>
+        </div>
+        <div class="set-row">
           <label>{{ t('provider') }}</label>
-        <select :value="providerId" @change="applyProvider(($event.target as HTMLSelectElement).value)">
-          <option v-for="p in AI_PROVIDERS" :key="p.id" :value="p.id">{{ p.name }}</option>
-          <option :value="CUSTOM_PROVIDER">{{ t('customProvider') }}</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <label>{{ t('apiUrl') }}</label>
-        <input v-model="draft.aiBaseUrl" class="config-base" placeholder="https://api.openai.com/v1" @change="saveConfig" />
-      </div>
-      <div class="set-row">
-        <label>{{ t('apiKey') }}</label>
-        <input v-model="draft.aiApiKey" class="config-key" type="password" placeholder="sk-..." @change="saveConfig" />
-      </div>
-      <div class="set-row">
-        <label>{{ t('model') }}</label>
-        <input v-model="draft.aiModel" class="config-model" :list="modelOptions.length ? 'ai-models' : undefined" placeholder="gpt-4o-mini" @change="saveConfig" />
-        <button class="mini test-btn" :disabled="testing || !draft.aiBaseUrl || !draft.aiApiKey || !draft.aiModel" @click="testConnection">
-          {{ testing ? t('testing') : t('testConnection') }}
-        </button>
-        <datalist id="ai-models">
-          <option v-for="m in modelOptions" :key="m" :value="m" />
-        </datalist>
-      </div>
-      <div v-if="testResult" class="hint" :class="testOk ? 'ok' : 'err'">{{ testResult }}</div>
-      <div class="hint">{{ t('aiHint') }}</div>
+          <select class="config-provider" :value="providerId" @change="applyProvider(($event.target as HTMLSelectElement).value)">
+            <option v-for="p in protocolProviders" :key="p.id" :value="p.id">{{ p.name }}</option>
+            <option :value="CUSTOM_PROVIDER">{{ t('customProvider') }}</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <label>{{ t('apiUrl') }}</label>
+          <input v-model="draft.aiBaseUrl" class="config-base" placeholder="https://api.openai.com/v1" @change="saveConfig" />
+        </div>
+        <div class="set-row">
+          <label>{{ t('apiKey') }}</label>
+          <input v-model="draft.aiApiKey" class="config-key" type="password" placeholder="sk-..." @change="saveConfig" />
+        </div>
+
+        <div class="set-row">
+          <label>{{ t('model') }}</label>
+          <button
+            class="mini refresh-models-btn"
+            :disabled="loadingModels || !draft.aiBaseUrl || !draft.aiApiKey"
+            @click="loadModels"
+          >
+            {{ loadingModels ? t('loadingModels') : t('refreshModels') }}
+          </button>
+          <span class="hint">{{ availableModels.length ? t('modelCount', { count: availableModels.length }) : '' }}</span>
+          <span v-if="selectedCount" class="hint">{{ t('selectedCount', { count: selectedCount }) }}</span>
+        </div>
+        <div v-if="availableModels.length" class="model-tools">
+          <input v-model="modelFilter" class="config-model-search" :placeholder="t('modelSearch')" />
+          <button class="mini" @click="selectAllFiltered">{{ t('selectAllModels') }}</button>
+          <button class="mini" @click="clearModels">{{ t('clearModels') }}</button>
+        </div>
+        <div v-if="filteredModels.length" class="model-list">
+          <label v-for="m in filteredModels" :key="m.id" class="model-item">
+            <input type="checkbox" :checked="isModelSelected(m.id)" @change="toggleModel(m.id)" />
+            <span class="model-label">{{ m.label }}</span>
+            <small v-if="m.label !== m.id">{{ m.id }}</small>
+          </label>
+        </div>
+        <div v-if="modelError" class="hint err">{{ modelError }}</div>
+        <div class="set-row">
+          <label>{{ t('manualModel') }}</label>
+          <input
+            v-model="manualModel"
+            class="config-manual-model"
+            :placeholder="t('manualModelHint')"
+            @keydown.enter.prevent="addManualModel"
+          />
+          <button class="mini add-model-btn" @click="addManualModel">{{ t('addModel') }}</button>
+        </div>
+        <div class="set-row">
+          <span class="spacer" />
+          <button
+            class="mini test-btn"
+            :disabled="testing || !draft.aiBaseUrl || !draft.aiApiKey || !draft.aiModel"
+            @click="testConnection"
+          >
+            {{ testing ? t('testing') : t('testConnection') }}
+          </button>
+        </div>
+        <div v-if="testResult" class="hint" :class="testOk ? 'ok' : 'err'">{{ testResult }}</div>
+        <div class="hint">{{ t('aiHint') }}</div>
       </template>
 
       <template v-else>
@@ -453,6 +682,17 @@ button.win-close:hover { background: #e5484d; color: #fff; }
 }
 .period-btn.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .period-bar input[type="date"] { width: 132px; font-size: 12px; padding: 4px 6px; }
+.model-picker {
+  max-width: 170px;
+  min-height: 28px;
+  font-size: 12px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+}
+.model-warning { font-size: 11px; }
 .generate-btn { font-size: 12px; padding: 4px 12px; }
 
 .need-config {
@@ -553,6 +793,29 @@ button.win-close:hover { background: #e5484d; color: #fff; }
   background: var(--card);
   color: var(--fg);
 }
+.model-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.model-tools .config-model-search { flex: 1; min-width: 0; }
+.model-list {
+  max-height: 190px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.config-drawer .model-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.config-drawer .model-item:hover { background: var(--hover); }
+.model-item input { flex: none; margin: 0; }
+.model-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-item small { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-dim); font-size: 10px; }
 .config-drawer textarea.config-prompt {
   width: 100%;
   font: inherit;

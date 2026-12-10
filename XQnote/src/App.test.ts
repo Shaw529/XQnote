@@ -12,6 +12,7 @@ vi.mock('./api', () => ({
   saveSettings: vi.fn(async () => undefined),
   setAutostart: vi.fn(async () => undefined),
   testAiConnection: vi.fn(async () => 'deepseek-chat'),
+  aiListModels: vi.fn(async () => []),
   aiReport: vi.fn(async () => '周报内容'),
   aiChatStream: vi.fn(async () => undefined),
   showAIWindow: vi.fn(async () => undefined),

@@ -18,15 +18,19 @@ export interface Todo {
 
 export type Skin = 'mint' | 'ocean' | 'violet' | 'sunset' | 'mono' | 'rose' | 'amber' | 'forest' | 'aurora'
 
+export type AiProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama'
+
 export interface AppSettings {
   theme: 'light' | 'dark' | 'system'
   skin: Skin // 配色皮肤（与浅/深色独立叠加）
   backgroundImage?: string // 自定义背景图 data URL（本地存储，不上传）
   autoDefer: boolean // 自动延期：跨天未完成顺延到今天
   language: 'zh' | 'en'
+  aiProtocol?: AiProtocol
   aiBaseUrl?: string
   aiApiKey?: string
   aiModel?: string
+  aiModels?: string[] // 已勾选的可用模型
   aiPrompt: string // AI 周报提示词模板，支持 {items}/{from}/{to}
   autoStart: boolean // 开机自启（不弹主界面）
   clickToComplete: boolean // 单击标题直接完成（默认 false=编辑）
@@ -47,6 +51,8 @@ export function defaultSettings(): AppSettings {
     skin: 'mint',
     autoDefer: false,
     language: 'zh',
+    aiProtocol: 'openai',
+    aiModels: [],
     autoStart: false,
     clickToComplete: false,
     showCompleted: true,

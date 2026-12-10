@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { aiChatStream, dataDir, deleteTodo, loadAll, saveSettings, saveTodo, testAiConnection } from './api'
+import { aiChatStream, aiListModels, dataDir, deleteTodo, loadAll, saveSettings, saveTodo, testAiConnection } from './api'
 import { defaultSettings, makeTodo } from './types'
 
 describe('浏览器预览降级（无 Tauri IPC）', () => {
@@ -15,12 +15,17 @@ describe('浏览器预览降级（无 Tauri IPC）', () => {
   })
 
   it('预览环境的 AI 连通性测试给出明确提示而非 invoke 崩溃', async () => {
-    await expect(testAiConnection('https://api.deepseek.com/v1', 'sk-test', 'deepseek-chat'))
+    await expect(testAiConnection('openai', 'https://api.deepseek.com/v1', 'sk-test', 'deepseek-chat'))
       .rejects.toThrow('浏览器预览模式不支持连通性测试')
   })
 
+  it('预览环境的模型加载给出明确提示而非 invoke 崩溃', async () => {
+    await expect(aiListModels('openai', 'https://api.example.com/v1', 'sk-test'))
+      .rejects.toThrow('浏览器预览模式不支持加载模型')
+  })
+
   it('预览环境的 AI 对话给出明确提示而非 invoke 崩溃', async () => {
-    await expect(aiChatStream([], 'https://api.example.com/v1', 'sk-test', 'gpt-4o-mini', () => {}))
+    await expect(aiChatStream('openai', [], 'https://api.example.com/v1', 'sk-test', 'gpt-4o-mini', () => {}))
       .rejects.toThrow('浏览器预览模式不支持 AI 对话')
   })
 

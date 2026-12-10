@@ -4,8 +4,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use futures_util::StreamExt;
-use tauri::ipc::Channel;
 use tauri::{Manager, State};
 
 use crate::model::{now_ms, Todo};
@@ -430,129 +428,8 @@ fn html_escape(value: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// AI 周报（OpenAI 兼容 /chat/completions）
+// AI 周报（保留旧版 OpenAI 兼容单次调用，供旧组件使用）
 // ---------------------------------------------------------------------------
-
-/// 对话消息：Rust 只负责把历史原样转发给 OpenAI 兼容接口
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ChatMessage {
-    pub role: String,
-    pub content: String,
-}
-
-/// 从 SSE 的 `data:` 行里提取 `choices[0].delta.content`；
-/// `[DONE]` 与无文本片段返回 None，便于逐字流式输出。
-pub fn parse_sse_delta(line: &str) -> Option<String> {
-    let data = line.trim().strip_prefix("data:")?.trim();
-    if data == "[DONE]" {
-        return None;
-    }
-    let value: Value = serde_json::from_str(data).ok()?;
-    value
-        .get("choices")?
-        .get(0)?
-        .get("delta")?
-        .get("content")?
-        .as_str()
-        .map(str::to_string)
-}
-
-/// 流式 AI 对话：SSE 每个 delta 通过 Channel 推给前端，前端逐字追加
-#[tauri::command]
-pub async fn ai_chat_stream(
-    base_url: String,
-    api_key: String,
-    model: String,
-    messages: Vec<ChatMessage>,
-    on_chunk: Channel<String>,
-) -> Result<(), String> {
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
-    let payload = json!({
-        "model": model,
-        "messages": messages,
-        "stream": true,
-    });
-    let response = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {api_key}"))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("请求 AI 服务失败: {e}"))?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        let brief: String = text.chars().take(500).collect();
-        return Err(format!("AI 服务返回 {status}: {brief}"));
-    }
-
-    let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("读取 AI 流式响应失败: {e}"))?;
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(pos) = buffer.find('\n') {
-            let line: String = buffer.drain(..=pos).collect();
-            if let Some(delta) = parse_sse_delta(&line) {
-                // 窗口关闭时接收端 drop，send 失败即提前结束，不浪费流量
-                if !delta.is_empty() && on_chunk.send(delta).is_err() {
-                    return Ok(());
-                }
-            }
-        }
-    }
-    if let Some(delta) = parse_sse_delta(&buffer) {
-        if !delta.is_empty() {
-            let _ = on_chunk.send(delta);
-        }
-    }
-    Ok(())
-}
-
-/// AI 接口连通性测试：发一条极短请求（max_tokens=1），不生成完整周报
-#[tauri::command]
-pub async fn ai_test_connection(
-    base_url: String,
-    api_key: String,
-    model: String,
-) -> Result<String, String> {
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
-    let payload = json!({
-        "model": model,
-        "messages": [{ "role": "user", "content": "ping" }],
-        "max_tokens": 1,
-    });
-    let response = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {api_key}"))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("请求失败: {e}"))?;
-    let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| format!("读取响应失败: {e}"))?;
-    if !status.is_success() {
-        let brief: String = text.chars().take(200).collect();
-        return Err(format!("HTTP {status}: {brief}"));
-    }
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("响应不是有效 JSON: {e}"))?;
-    let actual = value
-        .get("model")
-        .and_then(|m| m.as_str())
-        .unwrap_or(model.as_str());
-    Ok(format!("连接成功：{actual}"))
-}
 
 #[tauri::command]
 pub async fn ai_report(
@@ -657,21 +534,6 @@ mod tests {
             title: title.to_string(),
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn sse_delta_parses_stream_chunks() {
-        assert_eq!(
-            parse_sse_delta("data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n"),
-            Some("你好".to_string())
-        );
-        assert_eq!(parse_sse_delta("data: [DONE]\n"), None);
-        assert_eq!(parse_sse_delta("data: {\"choices\":[{\"delta\":{}}]}\n"), None);
-        assert_eq!(parse_sse_delta(": ping\n"), None);
-        assert_eq!(
-            parse_sse_delta("data:{\"choices\":[{\"delta\":{\"content\":\"a\"}}]}"),
-            Some("a".to_string())
-        );
     }
 
     #[test]

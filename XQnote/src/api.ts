@@ -169,8 +169,24 @@ export interface ChatMessage {
   content: string
 }
 
-/** 流式 AI 对话：Rust 逐块推送 delta，前端在这里拼给调用方 */
+export interface AiModel {
+  id: string
+  label: string
+}
+
+/** 拉取当前协议下账号可用的模型列表 */
+export async function aiListModels(
+  protocol: string,
+  baseUrl: string,
+  apiKey: string,
+): Promise<AiModel[]> {
+  if (!isTauri()) throw new Error('浏览器预览模式不支持加载模型，请在桌面端使用')
+  return invoke('ai_list_models', { protocol, baseUrl: baseUrl.replace(/\/$/, ''), apiKey })
+}
+
+/** 流式 AI 对话：Rust 按协议逐块推送 delta，前端在这里拼给调用方 */
 export async function aiChatStream(
+  protocol: string,
   messages: ChatMessage[],
   baseUrl: string,
   apiKey: string,
@@ -182,6 +198,7 @@ export async function aiChatStream(
   const channel = new Channel<string>()
   channel.onmessage = (msg) => onDelta(msg)
   await tauriInvoke('ai_chat_stream', {
+    protocol,
     baseUrl: baseUrl.replace(/\/$/, ''),
     apiKey,
     model,
@@ -190,9 +207,14 @@ export async function aiChatStream(
   })
 }
 
-export async function testAiConnection(baseUrl: string, apiKey: string, model: string): Promise<string> {
+export async function testAiConnection(
+  protocol: string,
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+): Promise<string> {
   if (!isTauri()) throw new Error('浏览器预览模式不支持连通性测试，请在桌面端使用')
-  return invoke('ai_test_connection', { baseUrl, apiKey, model })
+  return invoke('ai_test_connection', { protocol, baseUrl, apiKey, model })
 }
 
 /** 唤起主窗口（与托盘菜单共用 Rust 侧逻辑，含最小化还原） */
