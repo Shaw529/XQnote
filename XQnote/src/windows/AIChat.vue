@@ -28,6 +28,27 @@ interface UiMessage extends ChatMessage {
 }
 
 const HISTORY_KEY = 'xqnote:ai-chat'
+const SESSION_KEY = 'xqnote:ai-session'
+
+function newSessionId(): string {
+  const id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  try {
+    localStorage.setItem(SESSION_KEY, id)
+  } catch { /* 隐私模式下忽略 */ }
+  return id
+}
+
+function currentSessionId(): string {
+  try {
+    return localStorage.getItem(SESSION_KEY) || newSessionId()
+  } catch {
+    return newSessionId()
+  }
+}
+
+let aiSessionId = currentSessionId()
 
 function uid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -126,6 +147,7 @@ async function stream() {
       store.settings.aiBaseUrl!.replace(/\/$/, ''),
       store.settings.aiApiKey!,
       store.settings.aiModel!,
+      aiSessionId,
       (delta) => {
         received = true
         messages.value[index].content += delta
@@ -181,6 +203,7 @@ function retry(message: UiMessage) {
 
 function clearChat() {
   messages.value = []
+  aiSessionId = newSessionId()
 }
 
 // ---- AI 配置（从设置页迁入，按页签拆分） ----
@@ -246,7 +269,7 @@ async function loadModels() {
   loadingModels.value = true
   modelError.value = ''
   try {
-    const list = await api.aiListModels(protocol.value, baseUrl, apiKey)
+    const list = await api.aiListModels(protocol.value, baseUrl, apiKey, aiSessionId)
     if (seq !== loadSeq) return
     availableModels.value = list
     if (!list.length) {
@@ -352,6 +375,7 @@ async function testConnection() {
       draft.value.aiBaseUrl ?? '',
       draft.value.aiApiKey ?? '',
       model,
+      aiSessionId,
     )
     testOk.value = true
     testResult.value = t('connectionOk', { model: res })

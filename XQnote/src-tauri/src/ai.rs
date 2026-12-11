@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
@@ -29,8 +30,16 @@ pub struct ChatMessage {
     pub content: String,
 }
 
-fn http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+fn http_client(timeout_secs: u64, session_id: &str) -> Result<reqwest::Client, String> {
+    let mut headers = HeaderMap::new();
+    let session = session_id.trim();
+    let session = if session.is_empty() { "xqnote-session" } else { session };
+    if let Ok(value) = HeaderValue::from_str(session) {
+        headers.insert("x-opencode-session", value);
+    }
+    headers.insert(USER_AGENT, HeaderValue::from_static(concat!("XQnote/", env!("CARGO_PKG_VERSION"))));
     reqwest::Client::builder()
+        .default_headers(headers)
         .timeout(Duration::from_secs(timeout_secs))
         .build()
         .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))
@@ -104,8 +113,9 @@ pub async fn list_models(
     protocol: AiProtocol,
     base_url: &str,
     api_key: &str,
+    session_id: &str,
 ) -> Result<Vec<AiModel>, String> {
-    let client = http_client(30)?;
+    let client = http_client(30, session_id)?;
     let response = match protocol {
         AiProtocol::Openai => {
             let url = format!("{}/models", trim_base(base_url));
@@ -241,9 +251,10 @@ pub async fn chat_stream(
     api_key: &str,
     model: &str,
     messages: Vec<ChatMessage>,
+    session_id: &str,
     on_chunk: Channel<String>,
 ) -> Result<(), String> {
-    let client = http_client(180)?;
+    let client = http_client(180, session_id)?;
     let response = match protocol {
         AiProtocol::Openai => {
             let url = format!("{}/chat/completions", trim_base(base_url));
@@ -405,8 +416,9 @@ pub async fn test_connection(
     base_url: &str,
     api_key: &str,
     model: &str,
+    session_id: &str,
 ) -> Result<String, String> {
-    let client = http_client(20)?;
+    let client = http_client(20, session_id)?;
     let response = match protocol {
         AiProtocol::Openai => {
             let url = format!("{}/chat/completions", trim_base(base_url));
@@ -495,8 +507,9 @@ pub async fn ai_list_models(
     protocol: AiProtocol,
     base_url: String,
     api_key: String,
+    session_id: String,
 ) -> Result<Vec<AiModel>, String> {
-    list_models(protocol, &base_url, &api_key).await
+    list_models(protocol, &base_url, &api_key, &session_id).await
 }
 
 #[tauri::command]
@@ -506,9 +519,10 @@ pub async fn ai_chat_stream(
     api_key: String,
     model: String,
     messages: Vec<ChatMessage>,
+    session_id: String,
     on_chunk: Channel<String>,
 ) -> Result<(), String> {
-    chat_stream(protocol, &base_url, &api_key, &model, messages, on_chunk).await
+    chat_stream(protocol, &base_url, &api_key, &model, messages, &session_id, on_chunk).await
 }
 
 #[tauri::command]
@@ -517,8 +531,9 @@ pub async fn ai_test_connection(
     base_url: String,
     api_key: String,
     model: String,
+    session_id: String,
 ) -> Result<String, String> {
-    test_connection(protocol, &base_url, &api_key, &model).await
+    test_connection(protocol, &base_url, &api_key, &model, &session_id).await
 }
 
 #[cfg(test)]

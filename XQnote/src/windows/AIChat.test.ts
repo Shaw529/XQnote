@@ -12,6 +12,7 @@ vi.mock('../api', () => ({
       _base: string,
       _key: string,
       _model: string,
+      _session: string,
       onDelta: (s: string) => void,
     ) => {
       onDelta('周')
@@ -58,7 +59,7 @@ describe('AI 周报对话窗口', () => {
     store.loaded = true
     localStorage.removeItem(HISTORY_KEY)
     vi.mocked(api.aiChatStream).mockImplementation(
-      async (_protocol, _messages, _base, _key, _model, onDelta) => {
+      async (_protocol, _messages, _base, _key, _model, _session, onDelta) => {
         onDelta('周')
         onDelta('报内容')
       },
@@ -143,7 +144,7 @@ describe('AI 周报对话窗口', () => {
     await wrapper.find('.refresh-models-btn').trigger('click')
     await flushPromises()
 
-    expect(api.aiListModels).toHaveBeenCalledWith('openai', 'https://api.example.com/v1', 'sk-new')
+    expect(api.aiListModels).toHaveBeenCalledWith('openai', 'https://api.example.com/v1', 'sk-new', expect.any(String))
     expect(wrapper.findAll('.model-item')).toHaveLength(2)
     expect(wrapper.find('.config-drawer').text()).toContain('已选 1 个')
 

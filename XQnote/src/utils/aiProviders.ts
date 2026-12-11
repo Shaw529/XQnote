@@ -69,6 +69,13 @@ export const AI_PROVIDERS: AiProvider[] = [
     models: [],
   },
   {
+    id: 'opencode-go',
+    name: 'OpenCode Go',
+    protocol: 'openai',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    models: [],
+  },
+  {
     id: 'anthropic',
     name: 'Anthropic Claude',
     protocol: 'anthropic',

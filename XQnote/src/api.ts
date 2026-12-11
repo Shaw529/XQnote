@@ -179,9 +179,10 @@ export async function aiListModels(
   protocol: string,
   baseUrl: string,
   apiKey: string,
+  sessionId: string,
 ): Promise<AiModel[]> {
   if (!isTauri()) throw new Error('浏览器预览模式不支持加载模型，请在桌面端使用')
-  return invoke('ai_list_models', { protocol, baseUrl: baseUrl.replace(/\/$/, ''), apiKey })
+  return invoke('ai_list_models', { protocol, baseUrl: baseUrl.replace(/\/$/, ''), apiKey, sessionId })
 }
 
 /** 流式 AI 对话：Rust 按协议逐块推送 delta，前端在这里拼给调用方 */
@@ -191,6 +192,7 @@ export async function aiChatStream(
   baseUrl: string,
   apiKey: string,
   model: string,
+  sessionId: string,
   onDelta: (delta: string) => void,
 ): Promise<void> {
   if (!isTauri()) throw new Error('浏览器预览模式不支持 AI 对话，请在桌面端使用')
@@ -203,6 +205,7 @@ export async function aiChatStream(
     apiKey,
     model,
     messages,
+    sessionId,
     onChunk: channel,
   })
 }
@@ -212,9 +215,10 @@ export async function testAiConnection(
   baseUrl: string,
   apiKey: string,
   model: string,
+  sessionId: string,
 ): Promise<string> {
   if (!isTauri()) throw new Error('浏览器预览模式不支持连通性测试，请在桌面端使用')
-  return invoke('ai_test_connection', { protocol, baseUrl, apiKey, model })
+  return invoke('ai_test_connection', { protocol, baseUrl, apiKey, model, sessionId })
 }
 
 /** 唤起主窗口（与托盘菜单共用 Rust 侧逻辑，含最小化还原） */
