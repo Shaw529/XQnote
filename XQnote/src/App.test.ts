@@ -140,28 +140,105 @@ describe('App 主窗口集成', () => {
     expect(wrapper.findComponent(TodoDetail).exists()).toBe(false)
   })
 
-  it('子待办用行内表单新增，风格与主输入框一致', async () => {
+  it('子待办用行内表单连续新增多条，Enter 与添加按钮都可用', async () => {
     store.todos.push({ id: 'p1', title: '父任务', description: '', date: today, time: null, repeat: 'none', color: null, done: false, parentId: null, createdAt: 1, updatedAt: 1 })
     const wrapper = mount(App)
     await wrapper.find('.child-ops button.op').trigger('click')
 
     const form = wrapper.find('.sub-composer')
     expect(form.exists()).toBe(true)
-    await form.find('input').setValue('行内新增子项')
-    await form.find('input').trigger('keydown.enter')
+    const input = form.find('input')
+    await input.setValue('行内新增子项')
+    await input.trigger('keydown.enter')
     await flushPromises()
 
     expect(store.todos.some((t) => t.title === '行内新增子项' && t.parentId === 'p1')).toBe(true)
-    // 表单保留，可连续添加
+    // 表单保留、输入框清空，可连续添加
     expect(wrapper.find('.sub-composer').exists()).toBe(true)
+    expect((input.element as HTMLInputElement).value).toBe('')
 
-    await form.find('input').setValue('第二个子项')
-    await form.find('input').trigger('keydown.enter')
+    await input.setValue('第二个子项')
+    await input.trigger('keydown.enter')
     await flushPromises()
-    expect(store.todos.filter((t) => t.parentId === 'p1').map((t) => t.title)).toEqual(['行内新增子项', '第二个子项'])
+    await input.setValue('第三个子项')
+    await wrapper.find('.sub-composer button.sub-add-btn').trigger('click')
+    await flushPromises()
 
-    await form.find('button').trigger('click')
+    expect(store.todos.filter((t) => t.parentId === 'p1').map((t) => t.title)).toEqual([
+      '行内新增子项',
+      '第二个子项',
+      '第三个子项',
+    ])
+    expect((input.element as HTMLInputElement).value).toBe('')
+
+    await form.find('button[aria-label="取消"]').trigger('click')
     expect(wrapper.find('.sub-composer').exists()).toBe(false)
+  })
+
+  it('输入法组合期间按 Enter 不提交子待办，也不拦截上屏', async () => {
+    store.todos.push({ id: 'p1', title: '父任务', description: '', date: today, time: null, repeat: 'none', color: null, done: false, parentId: null, createdAt: 1, updatedAt: 1 })
+    const wrapper = mount(App)
+    await wrapper.find('.child-ops button.op').trigger('click')
+    const input = wrapper.find('.sub-composer input')
+    await input.setValue('中文子项')
+
+    const composingEnter = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })
+    input.element.dispatchEvent(composingEnter)
+    await flushPromises()
+
+    expect(composingEnter.defaultPrevented).toBe(false)
+    expect(store.todos.filter((t) => t.parentId === 'p1')).toHaveLength(0)
+    expect(wrapper.find('.sub-composer').exists()).toBe(true)
+  })
+
+  it('快速连续提交子待办时不丢弃下一条输入', async () => {
+    store.todos.push({ id: 'p1', title: '父任务', description: '', date: today, time: null, repeat: 'none', color: null, done: false, parentId: null, createdAt: 1, updatedAt: 1 })
+    let resolveFirst!: (todo: unknown) => void
+    vi.mocked(api.addSubTodo).mockImplementationOnce(
+      (parentId, title) =>
+        new Promise((resolve) => {
+          resolveFirst = () =>
+            resolve({
+              id: 'sub-slow', title, description: '', date: today, time: null, repeat: 'none',
+              color: null, done: false, parentId, createdAt: 1, updatedAt: 1,
+            })
+        }),
+    )
+    const wrapper = mount(App)
+    await wrapper.find('.child-ops button.op').trigger('click')
+    const input = wrapper.find('.sub-composer input')
+
+    await input.setValue('第一条')
+    await input.trigger('keydown.enter')
+    // 请求尚未返回时输入框已清空，可以继续输入下一条
+    expect((input.element as HTMLInputElement).value).toBe('')
+    await input.setValue('第二条')
+    await input.trigger('keydown.enter')
+    expect(store.todos.filter((t) => t.parentId === 'p1')).toHaveLength(0)
+
+    resolveFirst(undefined)
+    await flushPromises()
+    expect(store.todos.filter((t) => t.parentId === 'p1').map((t) => t.title)).toEqual(['第一条'])
+    expect((input.element as HTMLInputElement).value).toBe('第二条')
+
+    await input.trigger('keydown.enter')
+    await flushPromises()
+    expect(store.todos.filter((t) => t.parentId === 'p1').map((t) => t.title)).toEqual(['第一条', '第二条'])
+  })
+
+  it('子待办添加失败时恢复输入并提示错误', async () => {
+    store.todos.push({ id: 'p1', title: '父任务', description: '', date: today, time: null, repeat: 'none', color: null, done: false, parentId: null, createdAt: 1, updatedAt: 1 })
+    vi.mocked(api.addSubTodo).mockRejectedValueOnce(new Error('磁盘已满'))
+    const wrapper = mount(App)
+    await wrapper.find('.child-ops button.op').trigger('click')
+    const input = wrapper.find('.sub-composer input')
+    await input.setValue('失败项')
+    await input.trigger('keydown.enter')
+    await flushPromises()
+
+    expect(store.todos.filter((t) => t.parentId === 'p1')).toHaveLength(0)
+    expect((input.element as HTMLInputElement).value).toBe('失败项')
+    expect(wrapper.find('.sub-error').text()).toContain('磁盘已满')
   })
 
   it('删除使用统一确认弹窗，取消不删除、确认才删除', async () => {

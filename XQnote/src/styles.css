@@ -423,6 +423,7 @@ button.quick-card:hover { border-color: var(--accent); color: var(--accent); }
 .sub-composer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin: 0 0 8px 28px;
   padding: 6px 8px;
@@ -434,6 +435,22 @@ button.quick-card:hover { border-color: var(--accent); color: var(--accent); }
 .sub-composer input { flex: 1; min-width: 0; min-height: 34px; }
 .sub-composer .count-hint { font-size: 11px; white-space: nowrap; }
 .sub-composer .icon-btn { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
+.sub-composer .sub-add-btn {
+  flex: none;
+  height: 30px;
+  min-height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sub-composer .sub-add-btn:hover:not(:disabled) { border-color: var(--accent-strong); }
+.sub-composer .sub-add-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.sub-composer .sub-error { flex-basis: 100%; color: var(--danger); font-size: 12px; }
 
 .child-ops { display: inline-flex; align-items: center; gap: 4px; flex: none; opacity: 0.8; }
 .todo-item:hover .child-ops, .todo-item:focus-within .child-ops { opacity: 1; }

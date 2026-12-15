@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -87,6 +88,8 @@ pub fn save_todo_inner(state: &AppState, todo: Todo) -> Result<Todo, String> {
 }
 
 static SUB_SEQ: AtomicU64 = AtomicU64::new(0);
+/// 串行化子待办追加的“读分片-追加-写分片”，避免并发提交时后写覆盖先写
+static SUB_LOCK: Mutex<()> = Mutex::new(());
 
 /// 子待办专用追加命令：服务端生成唯一 id，仅向分片追加，绝不覆盖已有子项
 #[tauri::command]
@@ -103,6 +106,7 @@ pub fn add_sub_todo_inner(state: &AppState, parent_id: &str, title: &str) -> Res
     if title.is_empty() {
         return Err("子待办内容不能为空".to_string());
     }
+    let _guard = SUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let store = state.store();
     store.ensure_dir()?;
 
@@ -585,6 +589,27 @@ mod tests {
         assert_eq!(children.len(), 2, "连续添加两个子待办不应互相覆盖");
         assert!(children.iter().any(|t| t.title == "子项一"));
         assert!(children.iter().any(|t| t.title == "子项二"));
+    }
+
+    #[test]
+    fn add_sub_todo_concurrent_appends_do_not_overwrite() {
+        let (dir, _guard) = test_temp_dir("cmd-sub-concurrent");
+        let state = state_in(&dir);
+        let store = state.store();
+        save_todo_inner(&state, todo("p", Some("2025-06-01"), "父")).unwrap();
+
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let state = &state;
+                scope.spawn(move || {
+                    add_sub_todo_inner(state, "p", &format!("并发子项-{i}")).unwrap();
+                });
+            }
+        });
+
+        let all = load_all_inner(&store).unwrap();
+        let children: Vec<&Todo> = all.iter().filter(|t| t.parent_id.as_deref() == Some("p")).collect();
+        assert_eq!(children.len(), 8, "并发添加的子待办也必须全部落盘");
     }
 
     #[test]

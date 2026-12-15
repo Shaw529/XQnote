@@ -23,6 +23,8 @@ const sortMode = ref<SortMode>('time')
 const expanded = ref<Set<string>>(new Set())
 const subParentId = ref<string | null>(null)
 const subTitle = ref('')
+const subSubmitting = ref(false)
+const subError = ref('')
 const subInput = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 const inboxAdding = ref(false)
 const inboxTitle = ref('')
@@ -57,7 +59,16 @@ function cancelSchedule() {
 
 function focusSubInput() {
   const el = (Array.isArray(subInput.value) ? subInput.value[0] : subInput.value) as HTMLInputElement | undefined
-  el?.focus?.()
+  if (!el) return
+  el.focus?.()
+  // 列表刷新后的下一帧再兜底聚焦一次，避免快速连续添加时焦点掉到 body
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (!el.isConnected) return
+      const active = document.activeElement
+      if (!active || active === document.body) el.focus()
+    })
+  }
 }
 const pendingDelete = ref<Todo | null>(null)
 const dataMode = ref<'export' | 'import' | null>(null)
@@ -250,6 +261,7 @@ function showChildren(parentId: string) {
 async function startAddChild(parent: Todo) {
   subParentId.value = parent.id
   subTitle.value = ''
+  subError.value = ''
   showChildren(parent.id)
   await nextTick()
   focusSubInput()
@@ -258,20 +270,45 @@ async function startAddChild(parent: Todo) {
 function cancelAddChild() {
   subParentId.value = null
   subTitle.value = ''
+  subError.value = ''
 }
 
-/** 行内表单提交（保留表单以便连续添加）或主输入框 Shift+Enter 快速添加 */
+/** 输入法组合期间（中文候选框）的 Enter 只用于上屏，不能当成提交 */
+function onSubEnter(e: KeyboardEvent, parent: Todo) {
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  void addChild(parent)
+}
+
+/** 行内表单提交：提交前立即清空输入框，保留焦点以便连续添加多条 */
 async function addChild(parent: Todo, presetTitle?: string) {
+  if (subSubmitting.value) return
+  const fromComposer = presetTitle === undefined
   const title = (presetTitle ?? subTitle.value).trim()
   if (!title) return
-  await actions.addSubTodo(parent, title)
-  showChildren(parent.id)
-  if (presetTitle !== undefined) return
 
-  subParentId.value = parent.id
-  subTitle.value = ''
-  await nextTick()
-  focusSubInput()
+  subSubmitting.value = true
+  subError.value = ''
+  // 必须在 await 之前清空：等待 IPC 期间用户继续输入的内容不能被旧请求返回时清掉
+  if (fromComposer) subTitle.value = ''
+  try {
+    await actions.addSubTodo(parent, title)
+    showChildren(parent.id)
+  } catch (err) {
+    if (fromComposer && subParentId.value === parent.id) {
+      if (!subTitle.value) subTitle.value = title
+      const msg = err instanceof Error ? err.message : String(err)
+      subError.value = t('addChildFailed', { msg })
+    }
+    return
+  } finally {
+    subSubmitting.value = false
+  }
+
+  if (fromComposer && subParentId.value === parent.id) {
+    await nextTick()
+    focusSubInput()
+  }
 }
 
 /** 拖拽改期：放到日期按钮 / 收集箱 */
@@ -477,12 +514,20 @@ onUnmounted(() => {
             <input
               ref="subInput"
               v-model="subTitle"
-              :placeholder="t('addChild') + '，Enter 连续添加，Esc 关闭'"
-              @keydown.enter.prevent="addChild(todo)"
+              :placeholder="t('childPlaceholder')"
+              @keydown.enter="onSubEnter($event, todo)"
               @keydown.esc.stop="cancelAddChild"
+              @input="subError = ''"
             />
             <span class="hint count-hint">{{ childrenOf(todo.id).length }} 条</span>
+            <button
+              class="sub-add-btn"
+              :aria-label="t('addChildSubmit')"
+              :disabled="subSubmitting || !subTitle.trim()"
+              @click="addChild(todo)"
+            >{{ t('add') }}</button>
             <button class="icon-btn" :aria-label="t('cancel')" @click="cancelAddChild"><AppIcon name="x" :size="15" /></button>
+            <span v-if="subError" class="sub-error" role="alert">{{ subError }}</span>
           </div>
         </template>
       </template>

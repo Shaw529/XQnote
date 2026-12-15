@@ -83,8 +83,8 @@ npm run tauri build
 
 ```bash
 cd XQnote
-npm test                         # Vitest 前端测试（109 项）
-cd src-tauri && cargo test --lib # Rust 测试（25 项）
+npm test                         # Vitest 前端测试（112 项）
+cd src-tauri && cargo test --lib # Rust 测试（26 项）
 ```
 
 ## 文档
