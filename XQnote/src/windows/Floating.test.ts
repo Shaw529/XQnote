@@ -52,6 +52,11 @@ describe('浮窗气泡', () => {
 
     expect(wrapper.find('.bubble-pending').text()).toBe('1')
     expect(wrapper.find('.bubble-done').text()).toContain('1')
+    const title = wrapper.find('.float-bubble').attributes('title') ?? ''
+    expect(title).not.toContain('bubbleHintCounts')
+    expect(title).toContain('待做 1')
+    expect(title).toContain('已办 1')
+    expect(title).toContain('右键打开菜单')
     await wrapper.find('.float-bubble').trigger('click')
     expect(api.showMainWindow).toHaveBeenCalled()
   })
