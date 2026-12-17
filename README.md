@@ -1,13 +1,13 @@
 # XQnote
 
-免登录、纯本地的 Windows 桌面待办与密码箱工具。基于 **Tauri 2 + Vue 3 + TypeScript + Vite**，当前版本 **v1.0.1**。
+免登录、纯本地的 Windows 桌面待办与密码箱工具。基于 **Tauri 2 + Vue 3 + TypeScript + Vite**，当前版本 **v1.0.2**。
 
 ## 安装
 
 安装包（v1.0，x64）：
 
 - GitHub Releases：`https://github.com/Shaw529/XQnote/releases`
-- 文件名：`XQnote_1.0.1_x64-setup.exe`
+- 文件名：`XQnote_1.0.2_x64-setup.exe`
 
 双击安装即可。启动后主窗口默认隐藏，从系统托盘图标或全局快捷键唤起；`×` 按钮是收进托盘，真正退出请用托盘菜单的「退出」。升级安装不会覆盖用户数据。
 

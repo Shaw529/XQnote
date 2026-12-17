@@ -1,6 +1,6 @@
 [package]
 name = "xqnote"
-version = "1.0.1"
+version = "1.0.2"
 description = "XQnote - 本地待办与密码箱"
 authors = ["you"]
 edition = "2024"
