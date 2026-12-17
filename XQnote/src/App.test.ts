@@ -18,6 +18,7 @@ vi.mock('./api', () => ({
   showAIWindow: vi.fn(async () => undefined),
   showVaultWindow: vi.fn(async () => undefined),
   previewFloatingOpacity: vi.fn(async () => undefined),
+  previewFloatingStyle: vi.fn(async () => undefined),
   showOverviewWindow: vi.fn(async () => undefined),
   loadVault: vi.fn(async () => null),
   saveVault: vi.fn(async () => undefined),
@@ -394,6 +395,26 @@ describe('App 主窗口集成', () => {
     await settings.find('.set-head button').trigger('click')
     await flushPromises()
     expect(api.previewFloatingOpacity).toHaveBeenLastCalledWith(defaultSettings().floatingOpacity)
+  })
+
+  it('切换悬浮窗样式即时广播给浮窗，取消时回滚', async () => {
+    const wrapper = mount(App)
+    await wrapper.find('button[aria-label="设置"]').trigger('click')
+    const settings = wrapper.findComponent(Settings)
+
+    expect(settings.findAll('.float-style-card')).toHaveLength(6)
+    expect(settings.find('.float-style-card.active').attributes('data-style')).toBe('dynamic')
+
+    await settings.find('.float-style-card[data-style="rings"]').trigger('click')
+    await flushPromises()
+    expect(store.settings.floatingStyle).toBe('rings')
+    expect(api.previewFloatingStyle).toHaveBeenCalledWith('rings')
+    expect(settings.find('.float-style-card.active').attributes('data-style')).toBe('rings')
+
+    await settings.find('.set-head button').trigger('click')
+    await flushPromises()
+    expect(store.settings.floatingStyle).toBe(defaultSettings().floatingStyle)
+    expect(api.previewFloatingStyle).toHaveBeenLastCalledWith(defaultSettings().floatingStyle)
   })
 
   it('设置修改即时预览，取消时回滚', async () => {

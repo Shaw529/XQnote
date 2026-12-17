@@ -1,6 +1,6 @@
 import { computed, reactive } from 'vue'
 import * as api from './api'
-import { defaultSettings, makeTodo } from './types'
+import { defaultSettings, makeTodo, normalizeFloatingStyle } from './types'
 import type { Todo, AppSettings } from './types'
 import { todayStr } from './utils/date'
 import { applyLanguage } from './i18n'
@@ -26,6 +26,8 @@ export const actions = {
     const data = await api.loadAll()
     store.todos = (data.todos ?? []).map(normalize)
     store.settings = { ...defaultSettings(), ...(data.settings ?? {}) } as AppSettings
+    // 兼容旧版本设置：未知或缺失的悬浮窗样式回退到默认灵动胶囊
+    store.settings.floatingStyle = normalizeFloatingStyle(store.settings.floatingStyle)
     store.today = todayStr()
     store.loaded = true
     applyTheme()

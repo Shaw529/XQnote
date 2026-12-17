@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Todo, AppSettings } from './types'
+import type { Todo, AppSettings, FloatingStyle } from './types'
 
 /** 浏览器预览（非 Tauri）下降级到 localStorage，便于无桌面环境调试与自动化测试 */
 const LOCAL_KEY = 'xqnote:preview-data'
@@ -285,6 +285,15 @@ export async function previewFloatingOpacity(opacity: number): Promise<void> {
   try {
     const { emit } = await import('@tauri-apps/api/event')
     await emit('xqnote:floating-opacity', opacity)
+  } catch { /* 预览环境忽略 */ }
+}
+
+/** 设置页切换悬浮样式时实时预览：广播给浮窗窗口，无需等保存落盘 */
+export async function previewFloatingStyle(style: FloatingStyle): Promise<void> {
+  if (!isTauri()) return
+  try {
+    const { emit } = await import('@tauri-apps/api/event')
+    await emit('xqnote:floating-style', style)
   } catch { /* 预览环境忽略 */ }
 }
 

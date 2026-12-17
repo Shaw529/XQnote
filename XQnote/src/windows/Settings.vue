@@ -2,7 +2,7 @@
 import { ref, watch, onMounted } from 'vue'
 import { store, actions, applyTheme } from '../store'
 import { applyLanguage, t } from '../i18n'
-import type { AppSettings } from '../types'
+import { FLOATING_STYLES, normalizeFloatingStyle, type AppSettings, type FloatingStyle } from '../types'
 import * as api from '../api'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -11,8 +11,25 @@ type ToolAction = 'overview' | 'pomodoro' | 'export' | 'import'
 /** 设置页只管理这些字段；AI 配置已迁至独立 AI 窗口，不能被本页草稿覆盖 */
 const MANAGED_KEYS = [
   'theme', 'skin', 'backgroundImage', 'language', 'autoDefer', 'autoStart', 'clickToComplete',
-  'showCompleted', 'doneAtBottom', 'floatingOpacity', 'floatingOnTop',
+  'showCompleted', 'doneAtBottom', 'floatingOpacity', 'floatingOnTop', 'floatingStyle',
 ] as const
+
+const FLOAT_STYLE_LABELS: Record<FloatingStyle, string> = {
+  dynamic: 'floatingStyleDynamic',
+  rings: 'floatingStyleRings',
+  widget: 'floatingStyleWidget',
+  orbit: 'floatingStyleOrbit',
+  glyph: 'floatingStyleGlyph',
+  pixel: 'floatingStylePixel',
+}
+
+function floatStyleLabel(style: FloatingStyle): string {
+  return t(FLOAT_STYLE_LABELS[style])
+}
+
+function selectFloatStyle(style: FloatingStyle) {
+  draft.value.floatingStyle = style
+}
 
 function pickManaged(src: AppSettings): Partial<AppSettings> {
   const out: Partial<AppSettings> = {}
@@ -69,8 +86,9 @@ watch(
     store.settings = { ...store.settings, ...pickManaged(value) }
     applyTheme()
     applyLanguage(value.language)
-    // 透明度即时预览：独立浮窗窗口不会共享内存，需要事件推送
+    // 透明度/样式即时预览：独立浮窗窗口不会共享内存，需要事件推送
     void api.previewFloatingOpacity(value.floatingOpacity)
+    void api.previewFloatingStyle(normalizeFloatingStyle(value.floatingStyle))
   },
   { deep: true },
 )
@@ -79,8 +97,9 @@ function close() {
   store.settings = { ...store.settings, ...pickManaged(original) }
   applyTheme()
   applyLanguage(original.language)
-  // 取消时把浮窗透明度还原到打开设置前的值
+  // 取消时把浮窗透明度与样式还原到打开设置前的值
   void api.previewFloatingOpacity(original.floatingOpacity)
+  void api.previewFloatingStyle(normalizeFloatingStyle(original.floatingStyle))
   emit('close')
 }
 
@@ -225,6 +244,43 @@ onMounted(async () => {
         <span class="hint">{{ Math.round(draft.floatingOpacity * 100) }}%</span>
       </div>
 
+      <div class="set-section">{{ t('floatingStyle') }}</div>
+      <div class="float-style-grid" role="radiogroup" :aria-label="t('floatingStyle')">
+        <button
+          v-for="style in FLOATING_STYLES"
+          :key="style"
+          type="button"
+          class="float-style-card"
+          :class="[{ active: (draft.floatingStyle ?? 'dynamic') === style }]"
+          role="radio"
+          :aria-checked="(draft.floatingStyle ?? 'dynamic') === style"
+          :data-style="style"
+          @click="selectFloatStyle(style)"
+        >
+          <span class="pv" :class="'pv-' + style" aria-hidden="true">
+            <template v-if="style === 'dynamic'">
+              <i class="pv-dot" /><i class="pv-line" /><i class="pv-chip" />
+            </template>
+            <template v-else-if="style === 'rings'">
+              <i class="pv-ring" /><i class="pv-core" />
+            </template>
+            <template v-else-if="style === 'widget'">
+              <i class="pv-tile" /><i class="pv-tilebar" />
+            </template>
+            <template v-else-if="style === 'orbit'">
+              <i class="pv-orbit" /><i class="pv-planet" /><i class="pv-moondot" />
+            </template>
+            <template v-else-if="style === 'glyph'">
+              <i class="pv-glyph" />
+            </template>
+            <template v-else>
+              <i class="pv-pet" /><i class="pv-eyes" />
+            </template>
+          </span>
+          <span class="pv-name">{{ floatStyleLabel(style) }}</span>
+        </button>
+      </div>
+
       <div class="set-section">{{ t('dataDir') }}</div>
       <div class="set-row">
         <label>{{ t('dataDir') }}</label>
@@ -283,4 +339,142 @@ onMounted(async () => {
 }
 .hint.ok { color: var(--accent); }
 .hint.err { color: var(--danger); }
+
+/* ---- 悬浮窗样式选择：2×3 可视化预览卡片 ---- */
+.float-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.float-style-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 54px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--glass-bg);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.float-style-card:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.float-style-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.float-style-card.active::after {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.pv-name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.pv {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(150deg, #232a34, #0b0e13);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+}
+/* 灵动胶囊 */
+.pv-dot { width: 4px; height: 4px; border-radius: 50%; background: #ffb020; box-shadow: 0 0 4px rgba(255, 176, 32, 0.7); }
+.pv-line { width: 11px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); position: relative; overflow: hidden; }
+.pv-line::after { content: ''; position: absolute; inset: 0 50% 0 0; background: #ffb020; }
+.pv-chip { width: 12px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); }
+/* 活动圆环 */
+.pv-ring {
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  border: 3px solid #ffb020;
+  box-shadow: inset 0 0 0 3px #0e141c, inset 0 0 0 5px #5ac8fa;
+}
+.pv-core { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #e5edf7; }
+/* 桌面小组件 */
+.pv-tile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06)), #3a4b58;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.pv-tilebar { position: absolute; bottom: 9px; width: 15px; height: 2px; border-radius: 2px; background: rgba(255, 255, 255, 0.2); }
+.pv-tilebar::after { content: ''; display: block; width: 60%; height: 100%; border-radius: inherit; background: var(--accent); }
+/* 星轨 */
+.pv-orbit { width: 29px; height: 29px; border-radius: 50%; border: 1px dashed rgba(125, 211, 252, 0.6); }
+.pv-planet {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, #7dd3fc, #14263e 70%);
+  border: 1px solid rgba(125, 211, 252, 0.5);
+}
+.pv-moondot { position: absolute; top: 5px; right: 8px; width: 4px; height: 4px; border-radius: 50%; background: #ffd60a; box-shadow: 0 0 4px rgba(255, 214, 10, 0.75); }
+/* 点阵徽章 */
+.pv-glyph {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background-color: #08090b;
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.88) 1px, transparent 1.35px);
+  background-size: 4px 4px;
+  background-position: 2px 2px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 5px rgba(0, 0, 0, 0.9);
+}
+/* 像素搭子 */
+.pv-pet {
+  position: relative;
+  width: 20px;
+  height: 17px;
+  margin-top: 3px;
+  border-radius: 7px 7px 8px 8px;
+  background: #67d9bc;
+}
+.pv-pet::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  background: #9cebd4;
+  box-shadow: 11px 0 0 #9cebd4;
+}
+.pv-eyes {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: #143c35;
+  box-shadow: 7px 0 0 #143c35;
+}
 </style>

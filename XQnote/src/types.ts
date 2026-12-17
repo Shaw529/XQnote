@@ -20,6 +20,16 @@ export type Skin = 'mint' | 'ocean' | 'violet' | 'sunset' | 'mono' | 'rose' | 'a
 
 export type AiProtocol = 'openai' | 'anthropic' | 'gemini' | 'ollama'
 
+/** 悬浮窗视觉样式：6 种均适配 96×96 透明窗口 */
+export type FloatingStyle = 'dynamic' | 'rings' | 'widget' | 'orbit' | 'glyph' | 'pixel'
+
+export const FLOATING_STYLES: FloatingStyle[] = ['dynamic', 'rings', 'widget', 'orbit', 'glyph', 'pixel']
+
+/** 把设置里未知/缺失的样式归一化为默认灵动胶囊 */
+export function normalizeFloatingStyle(style: unknown): FloatingStyle {
+  return FLOATING_STYLES.includes(style as FloatingStyle) ? (style as FloatingStyle) : 'dynamic'
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark' | 'system'
   skin: Skin // 配色皮肤（与浅/深色独立叠加）
@@ -38,6 +48,7 @@ export interface AppSettings {
   doneAtBottom: boolean // 完成项置底
   floatingOpacity: number // 浮窗透明度 0.3~1
   floatingOnTop: boolean // 浮窗置顶（false=置底显示在桌面）
+  floatingStyle?: FloatingStyle // 悬浮窗样式（默认 dynamic 灵动胶囊）
   previewDataDir?: string // 仅浏览器预览模式记录的目录
 }
 
@@ -59,6 +70,7 @@ export function defaultSettings(): AppSettings {
     doneAtBottom: true,
     floatingOpacity: 1,
     floatingOnTop: true,
+    floatingStyle: 'dynamic',
     aiPrompt: DEFAULT_WEEKLY_PROMPT,
   }
 }
