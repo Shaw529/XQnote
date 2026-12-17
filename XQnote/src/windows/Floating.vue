@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { store, actions, applyTheme } from '../store'
 import { t } from '../i18n'
-import { showMainWindow } from '../api'
+import { showFloatingMenu, showMainWindow } from '../api'
 import { normalizeFloatingStyle, type FloatingStyle } from '../types'
 import AppIcon from '../components/AppIcon.vue'
 
@@ -20,14 +20,17 @@ const allDone = computed(() => totalCount.value > 0 && pending.value === 0)
 const liveOpacity = ref<number | null>(null)
 const liveStyle = ref<FloatingStyle | null>(null)
 const currentStyle = computed(() => normalizeFloatingStyle(liveStyle.value ?? store.settings.floatingStyle))
+const currentOpacity = computed(() => liveOpacity.value ?? store.settings.floatingOpacity)
 let unlistenOpacity: (() => void) | null = null
 let unlistenStyle: (() => void) | null = null
+let unlistenMenu: (() => void) | null = null
 
 const bubbleAria = computed(() =>
   t('bubbleHintCounts', { pending: pending.value, done: doneCount.value }),
 )
+const bubbleTitle = computed(() => `${bubbleAria.value} · ${t('floatingMenuHint')}`)
 const bubbleStyle = computed<Record<string, string | number>>(() => ({
-  opacity: liveOpacity.value ?? store.settings.floatingOpacity,
+  opacity: currentOpacity.value,
   '--bubble-progress': `${completionPercent.value}%`,
   '--bubble-complete': `${completionRatio.value * 360}deg`,
 }))
@@ -176,6 +179,43 @@ function syncWindow() {
 
 watch(() => store.settings.floatingOnTop, syncWindow)
 
+type FloatingMenuEvent =
+  | { action: 'style'; value: FloatingStyle }
+  | { action: 'opacity'; value: number }
+  | { action: 'onTop' }
+
+async function onContextMenu() {
+  try {
+    await showFloatingMenu({
+      style: currentStyle.value,
+      onTop: store.settings.floatingOnTop,
+      opacity: currentOpacity.value,
+    })
+  } catch { /* 浏览器预览环境忽略 */ }
+}
+
+/** 原生右键菜单的勾选项：先更新浮窗视觉，再持久化并广播给其他窗口 */
+async function applyFloatingMenuEvent(payload: FloatingMenuEvent) {
+  if (payload.action === 'style') {
+    const next = normalizeFloatingStyle(payload.value)
+    store.settings.floatingStyle = next
+    liveStyle.value = next
+  } else if (payload.action === 'opacity') {
+    const value = Number(payload.value)
+    if (!Number.isFinite(value)) return
+    const next = Math.min(1, Math.max(0.3, value))
+    store.settings.floatingOpacity = next
+    liveOpacity.value = next
+  } else if (payload.action === 'onTop') {
+    store.settings.floatingOnTop = !store.settings.floatingOnTop
+  } else {
+    return
+  }
+  try {
+    await actions.updateSettings()
+  } catch { /* 保存失败时保留当前会话内的视觉变更 */ }
+}
+
 onMounted(async () => {
   applyTheme()
   if (!store.loaded) void actions.init()
@@ -190,12 +230,16 @@ onMounted(async () => {
     unlistenStyle = await listen<FloatingStyle>('xqnote:floating-style', (e) => {
       liveStyle.value = normalizeFloatingStyle(e.payload)
     })
+    unlistenMenu = await listen<FloatingMenuEvent>('xqnote:floating-menu', (e) => {
+      void applyFloatingMenuEvent(e.payload)
+    })
   } catch { /* 浏览器预览环境忽略 */ }
 })
 
 onUnmounted(() => {
   unlistenOpacity?.()
   unlistenStyle?.()
+  unlistenMenu?.()
   document.documentElement.style.background = ''
   document.body.style.background = ''
 })
@@ -210,10 +254,11 @@ onUnmounted(() => {
     role="button"
     tabindex="0"
     :aria-label="bubbleAria"
-    :title="bubbleAria"
+    :title="bubbleTitle"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @click="onActivate"
+    @contextmenu.prevent.stop="onContextMenu"
     @keydown.enter.prevent="onActivate"
     @keydown.space.prevent="onActivate"
   >

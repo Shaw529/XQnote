@@ -362,6 +362,10 @@ function onQuickAddEvent() {
   void quickAdd()
 }
 
+function onOpenSettingsEvent() {
+  showSettings.value = true
+}
+
 function onKeydown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
@@ -380,6 +384,7 @@ function onKeydown(e: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('xqnote:quick-add', onQuickAddEvent)
+  window.addEventListener('xqnote:open-settings', onOpenSettingsEvent)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
   if (stripEl.value && typeof ResizeObserver !== 'undefined') {
@@ -392,6 +397,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('xqnote:quick-add', onQuickAddEvent)
+  window.removeEventListener('xqnote:open-settings', onOpenSettingsEvent)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
   stripObserver?.disconnect()

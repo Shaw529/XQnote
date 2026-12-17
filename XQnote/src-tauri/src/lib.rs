@@ -69,6 +69,9 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .on_menu_event(|app, event| {
+            handle_floating_menu_event(app, event.id().as_ref());
+        })
         .manage(initial_state)
         .setup(move |app| {
             // 数据目录：可执行文件旁 data/（绿色可迁移；写不进时回退 app data）
@@ -191,6 +194,7 @@ pub fn run() {
             commands::show_ai_window,
             commands::show_overview_window,
             commands::show_vault_window,
+            commands::show_floating_menu,
             commands::notify,
             commands::show_main_window,
             commands::vault_load,
@@ -210,14 +214,97 @@ pub(crate) fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+/// 悬浮球右键菜单中会改变浮窗设置的勾选项
+#[derive(Debug, PartialEq)]
+enum FloatingMenuToggle {
+    OnTop,
+    Style(&'static str),
+    Opacity(f64),
+}
+
+fn parse_floating_menu_toggle(id: &str) -> Option<FloatingMenuToggle> {
+    match id {
+        "fm-on-top" => Some(FloatingMenuToggle::OnTop),
+        "fm-style-dynamic" => Some(FloatingMenuToggle::Style("dynamic")),
+        "fm-style-rings" => Some(FloatingMenuToggle::Style("rings")),
+        "fm-style-widget" => Some(FloatingMenuToggle::Style("widget")),
+        "fm-style-orbit" => Some(FloatingMenuToggle::Style("orbit")),
+        "fm-style-glyph" => Some(FloatingMenuToggle::Style("glyph")),
+        "fm-style-pixel" => Some(FloatingMenuToggle::Style("pixel")),
+        "fm-opacity-30" => Some(FloatingMenuToggle::Opacity(0.3)),
+        "fm-opacity-50" => Some(FloatingMenuToggle::Opacity(0.5)),
+        "fm-opacity-75" => Some(FloatingMenuToggle::Opacity(0.75)),
+        "fm-opacity-90" => Some(FloatingMenuToggle::Opacity(0.9)),
+        "fm-opacity-100" => Some(FloatingMenuToggle::Opacity(1.0)),
+        _ => None,
+    }
+}
+
+fn handle_floating_menu_event(app: &tauri::AppHandle, id: &str) {
+    match id {
+        "fm-open" => show_main(app),
+        "fm-quick-add" => {
+            show_main(app);
+            let _ = app.emit("quick-add", ());
+        }
+        "fm-overview" => {
+            if let Some(w) = app.get_webview_window("overview") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+        "fm-settings" => {
+            show_main(app);
+            let _ = app.emit("open-settings", ());
+        }
+        "fm-hide" => {
+            if let Some(w) = app.get_webview_window("floating") {
+                let _ = w.hide();
+            }
+        }
+        "fm-quit" => app.exit(0),
+        _ => {
+            let Some(toggle) = parse_floating_menu_toggle(id) else {
+                return;
+            };
+            let payload = match toggle {
+                FloatingMenuToggle::OnTop => serde_json::json!({ "action": "onTop" }),
+                FloatingMenuToggle::Style(style) => {
+                    serde_json::json!({ "action": "style", "value": style })
+                }
+                FloatingMenuToggle::Opacity(opacity) => {
+                    serde_json::json!({ "action": "opacity", "value": opacity })
+                }
+            };
+            let _ = app.emit("xqnote:floating-menu", payload);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::top_right_position;
+    use super::{parse_floating_menu_toggle, top_right_position, FloatingMenuToggle};
 
     #[test]
     fn places_floating_at_top_right_with_margin() {
         assert_eq!(top_right_position(0, 0, 1920, 96, 16), (1808, 16));
         assert_eq!(top_right_position(-1920, 0, 1920, 96, 16), (-112, 16));
         assert_eq!(top_right_position(0, -200, 2560, 96, 24), (2440, -176));
+    }
+
+    #[test]
+    fn parses_floating_menu_toggle_ids() {
+        assert_eq!(parse_floating_menu_toggle("fm-on-top"), Some(FloatingMenuToggle::OnTop));
+        assert_eq!(
+            parse_floating_menu_toggle("fm-style-orbit"),
+            Some(FloatingMenuToggle::Style("orbit"))
+        );
+        assert_eq!(
+            parse_floating_menu_toggle("fm-opacity-75"),
+            Some(FloatingMenuToggle::Opacity(0.75))
+        );
+        assert_eq!(parse_floating_menu_toggle("fm-style-unknown"), None);
+        assert_eq!(parse_floating_menu_toggle("fm-open"), None);
     }
 }

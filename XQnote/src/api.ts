@@ -279,6 +279,22 @@ export async function showVaultWindow(): Promise<void> {
   return invoke('show_vault_window')
 }
 
+export interface FloatingMenuState {
+  style: FloatingStyle
+  onTop: boolean
+  opacity: number
+}
+
+/** 在悬浮球上弹出原生右键菜单；当前状态用于回显勾选项 */
+export async function showFloatingMenu(state: FloatingMenuState): Promise<void> {
+  if (!isTauri()) return
+  return invoke('show_floating_menu', {
+    style: state.style,
+    onTop: state.onTop,
+    opacity: state.opacity,
+  })
+}
+
 /** 设置页拖动透明度时实时预览：广播给浮窗窗口，无需等保存落盘 */
 export async function previewFloatingOpacity(opacity: number): Promise<void> {
   if (!isTauri()) return

@@ -429,6 +429,113 @@ pub fn show_vault_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// 悬浮球右键菜单：原生菜单可以超出 96×96 的透明浮窗边界，
+/// 当前样式/置顶/透明度以勾选状态回显；点击后由 `lib.rs` 的全局菜单事件统一处理。
+#[tauri::command]
+pub fn show_floating_menu(
+    app: tauri::AppHandle,
+    style: String,
+    on_top: bool,
+    opacity: f64,
+) -> Result<(), String> {
+    use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+    let win = app
+        .get_webview_window("floating")
+        .ok_or_else(|| "floating window not found".to_string())?;
+    let current_style = match style.as_str() {
+        "dynamic" | "rings" | "widget" | "orbit" | "glyph" | "pixel" => style.as_str(),
+        _ => "dynamic",
+    };
+    let map_err = |e: tauri::Error| e.to_string();
+
+    let open = MenuItem::with_id(&app, "fm-open", "打开主面板", true, None::<&str>).map_err(map_err)?;
+    let quick_add =
+        MenuItem::with_id(&app, "fm-quick-add", "快速添加待办", true, None::<&str>).map_err(map_err)?;
+    let overview =
+        MenuItem::with_id(&app, "fm-overview", "今日总览", true, None::<&str>).map_err(map_err)?;
+    let settings =
+        MenuItem::with_id(&app, "fm-settings", "打开设置", true, None::<&str>).map_err(map_err)?;
+
+    let style_options = [
+        ("dynamic", "灵动胶囊"),
+        ("rings", "活动圆环"),
+        ("widget", "桌面小组件"),
+        ("orbit", "星轨"),
+        ("glyph", "点阵徽章"),
+        ("pixel", "像素搭子"),
+    ];
+    let mut style_items = Vec::with_capacity(style_options.len());
+    for (id, label) in style_options {
+        style_items.push(
+            CheckMenuItem::with_id(
+                &app,
+                format!("fm-style-{id}"),
+                label,
+                true,
+                current_style == id,
+                None::<&str>,
+            )
+            .map_err(map_err)?,
+        );
+    }
+    let style_refs: Vec<&dyn IsMenuItem<tauri::Wry>> =
+        style_items.iter().map(|item| item as _).collect();
+    let style_menu =
+        Submenu::with_items(&app, "悬浮窗样式", true, &style_refs).map_err(map_err)?;
+
+    let on_top_item = CheckMenuItem::with_id(
+        &app,
+        "fm-on-top",
+        "置顶显示",
+        true,
+        on_top,
+        None::<&str>,
+    )
+    .map_err(map_err)?;
+
+    let opacity_options = [(30, 0.3), (50, 0.5), (75, 0.75), (90, 0.9), (100, 1.0)];
+    let mut opacity_items = Vec::with_capacity(opacity_options.len());
+    for (percent, value) in opacity_options {
+        opacity_items.push(
+            CheckMenuItem::with_id(
+                &app,
+                format!("fm-opacity-{percent}"),
+                format!("{percent}%"),
+                true,
+                (opacity - value).abs() < 0.02,
+                None::<&str>,
+            )
+            .map_err(map_err)?,
+        );
+    }
+    let opacity_refs: Vec<&dyn IsMenuItem<tauri::Wry>> =
+        opacity_items.iter().map(|item| item as _).collect();
+    let opacity_menu =
+        Submenu::with_items(&app, "透明度", true, &opacity_refs).map_err(map_err)?;
+
+    let sep1 = PredefinedMenuItem::separator(&app).map_err(map_err)?;
+    let sep2 = PredefinedMenuItem::separator(&app).map_err(map_err)?;
+    let hide = MenuItem::with_id(&app, "fm-hide", "隐藏悬浮球", true, None::<&str>).map_err(map_err)?;
+    let quit = MenuItem::with_id(&app, "fm-quit", "退出 XQnote", true, None::<&str>).map_err(map_err)?;
+
+    let items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![
+        &open,
+        &quick_add,
+        &overview,
+        &settings,
+        &sep1,
+        &style_menu,
+        &on_top_item,
+        &opacity_menu,
+        &sep2,
+        &hide,
+        &quit,
+    ];
+    let menu = Menu::with_items(&app, &items).map_err(map_err)?;
+    win.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn vault_load(state: State<'_, AppState>) -> Result<Option<String>, String> {
     state.store().load_vault()

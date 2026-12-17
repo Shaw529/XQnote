@@ -417,6 +417,16 @@ describe('App 主窗口集成', () => {
     expect(api.previewFloatingStyle).toHaveBeenLastCalledWith(defaultSettings().floatingStyle)
   })
 
+  it('收到 xqnote:open-settings 事件时打开设置', async () => {
+    const wrapper = mount(App)
+    expect(wrapper.findComponent(Settings).exists()).toBe(false)
+
+    window.dispatchEvent(new CustomEvent('xqnote:open-settings'))
+    await flushPromises()
+    expect(wrapper.findComponent(Settings).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('设置修改即时预览，取消时回滚', async () => {
     const wrapper = mount(App)
     await wrapper.find('button[aria-label="设置"]').trigger('click')

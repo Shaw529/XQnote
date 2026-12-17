@@ -66,6 +66,7 @@ async function bindGlobalEvents() {
     const { listen } = await import('@tauri-apps/api/event')
     await listen('reminder-due', () => playReminderSound())
     await listen('quick-add', () => window.dispatchEvent(new CustomEvent('xqnote:quick-add')))
+    await listen('open-settings', () => window.dispatchEvent(new CustomEvent('xqnote:open-settings')))
     await listen('toggle-floating', async () => {
       try {
         const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow')

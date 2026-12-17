@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-const api = vi.hoisted(() => ({ showMainWindow: vi.fn(async () => undefined) }))
+const api = vi.hoisted(() => ({
+  showMainWindow: vi.fn(async () => undefined),
+  showFloatingMenu: vi.fn(async () => undefined),
+  saveSettings: vi.fn(async (_settings: unknown) => undefined),
+  setAutostart: vi.fn(async () => undefined),
+}))
 vi.mock('../api', () => api)
 
 const listeners: Record<string, (event: { payload: unknown }) => void> = {}
@@ -34,6 +39,10 @@ describe('浮窗气泡', () => {
     store.today = '2026-12-01'
     store.loaded = true
     Object.keys(listeners).forEach((key) => delete listeners[key])
+    api.showMainWindow.mockClear()
+    api.showFloatingMenu.mockClear()
+    api.saveSettings.mockClear()
+    api.setAutostart.mockClear()
   })
 
   it('显示今日待办与已办数量，点击气泡唤起主窗口', async () => {
@@ -109,5 +118,50 @@ describe('浮窗气泡', () => {
     expect(bubble.classes()).not.toContain('has-pending')
     expect(wrapper.find('.bubble-pending').text()).toBe('0')
     expect(wrapper.find('.bubble-done').text()).toContain('10')
+  })
+
+  it('右键弹出原生菜单并传入当前样式、置顶与透明度，同时阻止默认菜单', async () => {
+    store.settings.floatingStyle = 'orbit'
+    store.settings.floatingOnTop = false
+    store.settings.floatingOpacity = 0.75
+    const wrapper = mount(Floating)
+    await flushPromises()
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    wrapper.find('.float-bubble').element.dispatchEvent(event)
+    await flushPromises()
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(api.showFloatingMenu).toHaveBeenCalledWith({
+      style: 'orbit',
+      onTop: false,
+      opacity: 0.75,
+    })
+    expect(api.showMainWindow).not.toHaveBeenCalled()
+  })
+
+  it('右键菜单的样式、透明度与置顶选择即时生效并持久化', async () => {
+    const wrapper = mount(Floating)
+    await flushPromises()
+    const bubble = () => wrapper.find('.float-bubble')
+
+    listeners['xqnote:floating-menu']?.({ payload: { action: 'style', value: 'rings' } })
+    await flushPromises()
+    expect(bubble().attributes('data-style')).toBe('rings')
+    expect(store.settings.floatingStyle).toBe('rings')
+
+    listeners['xqnote:floating-menu']?.({ payload: { action: 'opacity', value: 0.5 } })
+    await flushPromises()
+    expect((bubble().element as HTMLElement).style.opacity).toBe('0.5')
+    expect(store.settings.floatingOpacity).toBe(0.5)
+
+    listeners['xqnote:floating-menu']?.({ payload: { action: 'onTop' } })
+    await flushPromises()
+    expect(store.settings.floatingOnTop).toBe(false)
+
+    expect(api.saveSettings).toHaveBeenCalledTimes(3)
+    const calls = api.saveSettings.mock.calls
+    const saved = calls[calls.length - 1]?.[0] as unknown as typeof store.settings | undefined
+    expect(saved?.floatingOnTop).toBe(false)
   })
 })
