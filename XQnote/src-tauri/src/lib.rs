@@ -177,6 +177,7 @@ pub fn run() {
             commands::load_all,
             commands::save_todo,
             commands::add_sub_todo,
+            commands::create_plan_todos,
             commands::delete_todo,
             commands::save_settings,
             commands::data_dir,

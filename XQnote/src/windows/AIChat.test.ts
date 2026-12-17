@@ -24,6 +24,7 @@ vi.mock('../api', () => ({
     { id: 'gpt-4o', label: 'gpt-4o' },
   ]),
   testAiConnection: vi.fn(async () => 'deepseek-chat'),
+  createPlanTodos: vi.fn(async (todos: unknown[]) => todos),
 }))
 
 import AIChat from './AIChat.vue'
@@ -227,5 +228,29 @@ describe('AI 周报对话窗口', () => {
     await flushPromises()
     expect(wrapper.findAll('.msg')).toHaveLength(0)
     expect(localStorage.getItem(HISTORY_KEY)).toBe('[]')
+  })
+
+  it('可在 AI 周报与 AI 规划模式间切换', async () => {
+    const wrapper = mount(AIChat)
+    expect(wrapper.findAll('.mode-tab').map((tab) => tab.text())).toEqual(['AI 周报', 'AI 规划'])
+    expect(wrapper.find('.mode-tab.active').text()).toBe('AI 周报')
+    expect(wrapper.find('.mode-panel').attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.find('.planner').attributes('style')).toContain('display: none')
+
+    await wrapper.findAll('.mode-tab')[1].trigger('click')
+    expect(wrapper.find('.mode-panel').attributes('style')).toContain('display: none')
+    expect(wrapper.find('.planner').attributes('style') ?? '').not.toContain('display: none')
+    expect(wrapper.find('.plan-goal').exists()).toBe(true)
+    expect(wrapper.find('.mode-tab.active').text()).toBe('AI 规划')
+    expect(wrapper.find('button[aria-label="清空对话"]').exists()).toBe(false)
+  })
+
+  it('规划模式未配置时可直接打开 AI 配置', async () => {
+    store.settings.aiApiKey = ''
+    const wrapper = mount(AIChat)
+    await wrapper.findAll('.mode-tab')[1].trigger('click')
+    expect(wrapper.find('.plan-need').exists()).toBe(true)
+    await wrapper.find('.plan-config-btn').trigger('click')
+    expect(wrapper.find('.config-drawer').exists()).toBe(true)
   })
 })

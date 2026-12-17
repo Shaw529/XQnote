@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -139,6 +139,170 @@ pub fn add_sub_todo_inner(state: &AppState, parent_id: &str, title: &str) -> Res
     shard.todos.push(child.clone());
     store.save_shard(&mk, &shard)?;
     Ok(child)
+}
+
+/// 一次 AI 规划确认最多创建的条目数（父 + 子）
+const MAX_PLAN_TODOS: usize = 50;
+/// 串行化 AI 规划批量写入，避免并发确认时读改写互相覆盖
+static PLAN_LOCK: Mutex<()> = Mutex::new(());
+
+fn strict_ymd(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return false;
+    }
+    crate::util::parse_date(value).is_some()
+}
+
+fn strict_hm(value: &str) -> bool {
+    let b = value.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && b[0].is_ascii_digit()
+        && b[1].is_ascii_digit()
+        && b[3].is_ascii_digit()
+        && b[4].is_ascii_digit()
+        && (b[0] - b'0') * 10 + (b[1] - b'0') <= 23
+        && (b[3] - b'0') * 10 + (b[4] - b'0') <= 59
+}
+
+/// AI 规划确认：整批校验后按月份分片追加写入；任何分片写入失败则回滚已写分片。
+#[tauri::command]
+pub fn create_plan_todos(
+    state: State<'_, AppState>,
+    todos: Vec<Todo>,
+) -> Result<Vec<Todo>, String> {
+    create_plan_todos_inner(&state, todos)
+}
+
+pub fn create_plan_todos_inner(state: &AppState, todos: Vec<Todo>) -> Result<Vec<Todo>, String> {
+    if todos.is_empty() {
+        return Err("计划中没有待办".to_string());
+    }
+    if todos.len() > MAX_PLAN_TODOS {
+        return Err(format!("一次最多创建 {MAX_PLAN_TODOS} 条计划待办"));
+    }
+
+    // id 必须非空且批内唯一，避免覆盖已有条目
+    let mut batch_ids = HashSet::new();
+    for t in &todos {
+        if t.id.trim().is_empty() {
+            return Err("计划中存在空的待办 ID".to_string());
+        }
+        if !batch_ids.insert(t.id.clone()) {
+            return Err(format!("计划中存在重复的待办 ID: {}", t.id));
+        }
+    }
+
+    // 顶层父项先收集，子项只能指向本批父项且日期继承父项
+    let mut parent_dates: BTreeMap<String, String> = BTreeMap::new();
+    for t in &todos {
+        if t.parent_id.is_none() {
+            let date = t
+                .date
+                .as_deref()
+                .ok_or_else(|| format!("待办「{}」缺少日期", t.title))?;
+            if !strict_ymd(date) {
+                return Err(format!("待办「{}」的日期格式无效: {date}", t.title));
+            }
+            parent_dates.insert(t.id.clone(), date.to_string());
+        }
+    }
+
+    let base = now_ms();
+    let mut prepared: Vec<Todo> = Vec::with_capacity(todos.len());
+    for (i, t) in todos.into_iter().enumerate() {
+        let title = t.title.trim().to_string();
+        if title.is_empty() {
+            return Err("计划中存在空的待办标题".to_string());
+        }
+        let date = t
+            .date
+            .clone()
+            .ok_or_else(|| format!("待办「{title}」缺少日期"))?;
+        if !strict_ymd(&date) {
+            return Err(format!("待办「{title}」的日期格式无效: {date}"));
+        }
+        if let Some(time) = &t.time {
+            if !strict_hm(time) {
+                return Err(format!("待办「{title}」的时间格式无效: {time}"));
+            }
+        }
+        if let Some(pid) = &t.parent_id {
+            let Some(parent_date) = parent_dates.get(pid) else {
+                return Err(format!("子待办「{title}」的父项不在本次计划中"));
+            };
+            if parent_date != &date {
+                return Err(format!("子待办「{title}」的日期必须与父待办一致"));
+            }
+        }
+        let stamp = base + i as i64;
+        prepared.push(Todo {
+            id: t.id,
+            title,
+            description: t.description.trim().to_string(),
+            date: Some(date),
+            time: t.time,
+            repeat: "none".to_string(),
+            color: None,
+            done: false,
+            parent_id: t.parent_id,
+            created_at: stamp,
+            updated_at: stamp,
+        });
+    }
+
+    let _guard = PLAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let store = state.store();
+    store.ensure_dir()?;
+
+    // 现有任意分片里的 id 都不可复用，避免覆盖旧数据
+    let mut existing = HashSet::new();
+    for m in store.list_month_keys() {
+        for t in store.load_shard(&m)?.todos {
+            existing.insert(t.id);
+        }
+    }
+    for t in &prepared {
+        if existing.contains(&t.id) {
+            return Err(format!("待办 ID 已存在: {}", t.id));
+        }
+    }
+
+    let mut grouped: BTreeMap<String, Vec<Todo>> = BTreeMap::new();
+    for t in prepared {
+        let mk = month_key(&t.date);
+        grouped.entry(mk).or_default().push(t);
+    }
+
+    // 预先读取受影响分片，写入中途失败时恢复
+    let mut originals: BTreeMap<String, crate::model::Shard> = BTreeMap::new();
+    for mk in grouped.keys() {
+        originals.insert(mk.clone(), store.load_shard(mk)?);
+    }
+    let mut applied: Vec<String> = Vec::new();
+    for (mk, items) in &grouped {
+        let mut shard = store.load_shard(mk)?;
+        shard.todos.extend(items.iter().cloned());
+        if let Err(err) = store.save_shard(mk, &shard) {
+            for done in &applied {
+                if let Some(orig) = originals.get(done) {
+                    let _ = store.save_shard(done, orig);
+                }
+            }
+            return Err(err);
+        }
+        applied.push(mk.clone());
+    }
+
+    let mut created = Vec::new();
+    for (_, mut items) in grouped {
+        created.append(&mut items);
+    }
+    Ok(created)
 }
 
 #[tauri::command]
@@ -700,5 +864,137 @@ mod tests {
         assert_eq!(state.data_dir.lock().unwrap().display().to_string(), target_str);
         assert!(target.join("todos-2025-05.json").exists());
         assert!(!dir.join("todos-2025-05.json").exists());
+    }
+
+    #[test]
+    fn create_plan_todos_appends_parent_children_across_months() {
+        let (dir, _guard) = test_temp_dir("cmd-plan-batch");
+        let state = state_in(&dir);
+        let store = state.store();
+        save_todo_inner(&state, todo("old", Some("2025-05-01"), "已有待办")).unwrap();
+
+        let p1 = Todo {
+            time: Some("09:30".to_string()),
+            repeat: "weekly".to_string(),
+            color: Some("#ff0000".to_string()),
+            done: true,
+            ..todo("plan-p1", Some("2025-05-30"), " 写报告 ")
+        };
+        let c1 = Todo {
+            parent_id: Some("plan-p1".to_string()),
+            ..todo("plan-c1", Some("2025-05-30"), "列提纲")
+        };
+        let p2 = Todo {
+            description: "  整理数据  ".to_string(),
+            ..todo("plan-p2", Some("2025-06-02"), "做实验")
+        };
+        let c2 = Todo {
+            parent_id: Some("plan-p2".to_string()),
+            ..todo("plan-c2", Some("2025-06-02"), "跑脚本")
+        };
+
+        let created =
+            create_plan_todos_inner(&state, vec![p1, c1, p2, c2]).unwrap();
+        assert_eq!(created.len(), 4);
+        let p1 = created.iter().find(|t| t.id == "plan-p1").unwrap();
+        assert_eq!(p1.title, "写报告", "标题需去除首尾空白");
+        assert_eq!(p1.time.as_deref(), Some("09:30"));
+        assert_eq!(p1.repeat, "none");
+        assert_eq!(p1.color, None);
+        assert!(!p1.done, "AI 规划只创建未完成待办");
+        let p2 = created.iter().find(|t| t.id == "plan-p2").unwrap();
+        assert_eq!(p2.description, "整理数据");
+        let c1 = created.iter().find(|t| t.id == "plan-c1").unwrap();
+        assert_eq!(c1.parent_id.as_deref(), Some("plan-p1"));
+        assert!(c1.created_at > p1.created_at, "批次内保持顺序");
+
+        let may = store.load_shard("2025-05").unwrap();
+        let june = store.load_shard("2025-06").unwrap();
+        assert_eq!(may.todos.len(), 3, "已有待办不能被覆盖");
+        assert!(may.todos.iter().any(|t| t.id == "old"));
+        assert_eq!(june.todos.len(), 2, "跨月计划应写入对应月份分片");
+        assert_eq!(load_all_inner(&store).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn create_plan_todos_rejects_invalid_payloads() {
+        let (dir, _guard) = test_temp_dir("cmd-plan-invalid");
+        let state = state_in(&dir);
+        let store = state.store();
+        save_todo_inner(&state, todo("dup", Some("2025-05-01"), "已有")).unwrap();
+
+        assert!(create_plan_todos_inner(&state, vec![]).is_err());
+        assert!(create_plan_todos_inner(
+            &state,
+            vec![todo("a", Some("2025-05-01"), "一"), todo("a", Some("2025-05-02"), "二")]
+        )
+        .is_err());
+        assert!(create_plan_todos_inner(&state, vec![todo("dup", Some("2025-05-01"), "重复 ID")]).is_err());
+        assert!(create_plan_todos_inner(&state, vec![todo("bad-date", Some("2025-02-30"), "坏日期")]).is_err());
+        assert!(create_plan_todos_inner(&state, vec![todo("loose-date", Some("2025-6-1"), "非严格日期")]).is_err());
+        assert!(create_plan_todos_inner(&state, vec![todo("empty-title", Some("2025-05-01"), "  ")]).is_err());
+
+        let bad_time = Todo {
+            time: Some("25:00".to_string()),
+            ..todo("bad-time", Some("2025-05-01"), "坏时间")
+        };
+        assert!(create_plan_todos_inner(&state, vec![bad_time]).is_err());
+
+        let orphan = Todo {
+            parent_id: Some("missing-parent".to_string()),
+            ..todo("orphan", Some("2025-05-01"), "无父项子待办")
+        };
+        assert!(create_plan_todos_inner(&state, vec![orphan]).is_err());
+
+        let parent = todo("p", Some("2025-05-01"), "父");
+        let wrong_date_child = Todo {
+            parent_id: Some("p".to_string()),
+            ..todo("c", Some("2025-05-02"), "日期不一致")
+        };
+        let err = create_plan_todos_inner(&state, vec![parent, wrong_date_child]).unwrap_err();
+        assert!(err.contains("日期必须与父待办一致"), "{err}");
+
+        let too_many: Vec<Todo> = (0..=MAX_PLAN_TODOS)
+            .map(|i| todo(&format!("many-{i}"), Some("2025-07-01"), "批量项"))
+            .collect();
+        assert!(create_plan_todos_inner(&state, too_many).is_err());
+
+        let all = load_all_inner(&store).unwrap();
+        assert_eq!(all.len(), 1, "被拒绝的计划不得写入任何条目");
+        assert_eq!(all[0].id, "dup");
+    }
+
+    #[test]
+    fn create_plan_todos_concurrent_writes_do_not_overwrite() {
+        let (dir, _guard) = test_temp_dir("cmd-plan-concurrent");
+        let state = state_in(&dir);
+        let store = state.store();
+
+        std::thread::scope(|scope| {
+            for thread in 0..6 {
+                let state = &state;
+                scope.spawn(move || {
+                    let batch: Vec<Todo> = (0..5)
+                        .map(|j| {
+                            let id = format!("plan-{thread}-{j}");
+                            if j == 1 {
+                                Todo {
+                                    parent_id: Some(format!("plan-{thread}-0")),
+                                    ..todo(&id, Some("2025-08-15"), &format!("子项-{thread}-{j}"))
+                                }
+                            } else {
+                                todo(&id, Some("2025-08-15"), &format!("任务-{thread}-{j}"))
+                            }
+                        })
+                        .collect();
+                    create_plan_todos_inner(state, batch).unwrap();
+                });
+            }
+        });
+
+        let all = load_all_inner(&store).unwrap();
+        assert_eq!(all.len(), 30, "并发确认的计划条目都必须落盘");
+        let unique: HashSet<&str> = all.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(unique.len(), 30);
     }
 }

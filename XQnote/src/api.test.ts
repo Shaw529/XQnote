@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { aiChatStream, aiListModels, dataDir, deleteTodo, loadAll, saveSettings, saveTodo, testAiConnection } from './api'
+import { aiChatStream, aiListModels, createPlanTodos, dataDir, deleteTodo, loadAll, saveSettings, saveTodo, testAiConnection } from './api'
 import { defaultSettings, makeTodo } from './types'
 
 describe('浏览器预览降级（无 Tauri IPC）', () => {
@@ -39,5 +39,21 @@ describe('浏览器预览降级（无 Tauri IPC）', () => {
     await deleteTodo(todo.id, todo.date)
     const data = await loadAll()
     expect(data.todos.map((t) => t.title)).toEqual([])
+  })
+
+  it('预览环境批量创建计划待办，并跳过重复 ID', async () => {
+    const parent = makeTodo({ title: '父任务', date: '2026-12-02' })
+    const child = makeTodo({ title: '子任务', date: '2026-12-02', parentId: parent.id })
+    const another = makeTodo({ title: '另一天的任务', date: '2026-12-05' })
+
+    const first = await createPlanTodos([parent, child, another, { ...parent }])
+    expect(first.map((t) => t.id)).toEqual([parent.id, child.id, another.id])
+
+    const second = await createPlanTodos([parent, makeTodo({ title: '新任务', date: '2026-12-06' })])
+    expect(second.map((t) => t.title)).toEqual(['新任务'])
+    const todos = (await loadAll()).todos
+    expect(todos.map((t) => t.title)).toEqual(['父任务', '子任务', '另一天的任务', '新任务'])
+    expect(todos).toHaveLength(4)
+    expect(await createPlanTodos([])).toEqual([])
   })
 })

@@ -15,6 +15,7 @@ import {
 } from '../utils/aiProviders'
 import { DEFAULT_WEEKLY_PROMPT, buildWeeklyPrompt } from '../utils/aiPrompt'
 import { monthRange, shiftDate, weekRange } from '../utils/date'
+import AIPlanner from './AIPlanner.vue'
 
 defineEmits<{ (e: 'close'): void }>()
 
@@ -48,7 +49,7 @@ function currentSessionId(): string {
   }
 }
 
-let aiSessionId = currentSessionId()
+const aiSessionId = ref(currentSessionId())
 
 function uid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -147,7 +148,7 @@ async function stream() {
       store.settings.aiBaseUrl!.replace(/\/$/, ''),
       store.settings.aiApiKey!,
       store.settings.aiModel!,
-      aiSessionId,
+      aiSessionId.value,
       (delta) => {
         received = true
         messages.value[index].content += delta
@@ -203,8 +204,11 @@ function retry(message: UiMessage) {
 
 function clearChat() {
   messages.value = []
-  aiSessionId = newSessionId()
+  aiSessionId.value = newSessionId()
 }
+
+type AiMode = 'report' | 'plan'
+const mode = ref<AiMode>('report')
 
 // ---- AI 配置（从设置页迁入，按页签拆分） ----
 const configOpen = ref(false)
@@ -269,7 +273,7 @@ async function loadModels() {
   loadingModels.value = true
   modelError.value = ''
   try {
-    const list = await api.aiListModels(protocol.value, baseUrl, apiKey, aiSessionId)
+    const list = await api.aiListModels(protocol.value, baseUrl, apiKey, aiSessionId.value)
     if (seq !== loadSeq) return
     availableModels.value = list
     if (!list.length) {
@@ -375,7 +379,7 @@ async function testConnection() {
       draft.value.aiBaseUrl ?? '',
       draft.value.aiApiKey ?? '',
       model,
-      aiSessionId,
+      aiSessionId.value,
     )
     testOk.value = true
     testResult.value = t('connectionOk', { model: res })
@@ -486,7 +490,13 @@ onMounted(() => {
       <AppIcon name="sparkles" :size="19" />
       <b>{{ t('aiAssistant') }}</b>
       <div class="spacer" data-tauri-drag-region />
-      <button class="icon-btn" :aria-label="t('clearChat')" :title="t('clearChat')" @click="clearChat">
+      <button
+        v-if="mode === 'report'"
+        class="icon-btn"
+        :aria-label="t('clearChat')"
+        :title="t('clearChat')"
+        @click="clearChat"
+      >
         <AppIcon name="trash" :size="17" />
       </button>
       <button
@@ -504,6 +514,28 @@ onMounted(() => {
       </button>
     </header>
 
+    <div class="mode-tabs" role="tablist" :aria-label="t('aiAssistant')">
+      <button
+        class="mode-tab"
+        role="tab"
+        :class="{ active: mode === 'report' }"
+        :aria-selected="mode === 'report'"
+        @click="mode = 'report'"
+      >
+        <AppIcon name="sparkles" :size="14" /> {{ t('aiModeReport') }}
+      </button>
+      <button
+        class="mode-tab"
+        role="tab"
+        :class="{ active: mode === 'plan' }"
+        :aria-selected="mode === 'plan'"
+        @click="mode = 'plan'"
+      >
+        <AppIcon name="calendar" :size="14" /> {{ t('aiModePlan') }}
+      </button>
+    </div>
+
+    <div v-show="mode === 'report'" class="mode-panel">
     <section class="period-bar">
       <span class="hint">{{ t('from') }} ~ {{ t('to') }}</span>
       <button
@@ -573,6 +605,14 @@ onMounted(() => {
         {{ t('send') }}
       </button>
     </footer>
+    </div>
+
+    <AIPlanner
+      v-show="mode === 'plan'"
+      :configured="configured"
+      :session-id="aiSessionId"
+      @open-config="configOpen = true"
+    />
 
     <aside v-if="configOpen" class="config-drawer">
       <div class="config-card">
@@ -768,6 +808,32 @@ onMounted(() => {
 }
 .ai-head b { font-size: 15px; }
 .icon-btn { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+.mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+}
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mode-tab:hover { color: var(--fg); background: var(--hover); }
+.mode-tab.active { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.mode-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 button.win-close:hover { background: #e5484d; color: #fff; }
 
 .period-bar {

@@ -105,6 +105,25 @@ export async function addSubTodo(parentId: string, title: string): Promise<Todo>
   return invoke('add_sub_todo', { parentId, title })
 }
 
+/** AI 规划确认后批量创建待办（父+子一次写入，已存在的 id 不会覆盖） */
+export async function createPlanTodos(todos: Todo[]): Promise<Todo[]> {
+  if (!isTauri()) {
+    if (!todos.length) return []
+    const data = readLocal()
+    const existing = new Set(data.todos.map((t) => t.id))
+    const added: Todo[] = []
+    for (const todo of todos) {
+      if (existing.has(todo.id)) continue
+      existing.add(todo.id)
+      data.todos.push(todo)
+      added.push(todo)
+    }
+    if (added.length) writeLocal(data)
+    return added
+  }
+  return invoke('create_plan_todos', { todos })
+}
+
 export async function deleteTodo(id: string, date: string | null): Promise<void> {
   if (!isTauri()) {
     const data = readLocal()

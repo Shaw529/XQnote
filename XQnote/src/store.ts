@@ -51,6 +51,14 @@ export const actions = {
     return child
   },
 
+  /** AI 规划确认：一次批量落盘，再合并进内存并广播一次 */
+  async importPlanTodos(todos: Todo[]) {
+    const created = await api.createPlanTodos(todos)
+    if (created.length) store.todos.push(...created)
+    await notifyStoreChanged()
+    return created
+  },
+
   async update(todo: Todo) {
     todo.updatedAt = Date.now()
     await persist(todo)
