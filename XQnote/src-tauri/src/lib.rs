@@ -4,6 +4,8 @@ mod model;
 mod scheduler;
 mod state;
 mod store;
+mod timer;
+mod update;
 mod util;
 
 use tauri::{
@@ -59,6 +61,7 @@ pub fn run() {
     let initial_state = AppState {
         data_dir: std::sync::Mutex::new(exe_dir.join("data")),
         fired_reminders: std::sync::Mutex::new(std::collections::HashSet::new()),
+        timer: std::sync::Mutex::new(timer::TimerEngine::new()),
     };
 
     tauri::Builder::default()
@@ -70,7 +73,9 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_menu_event(|app, event| {
-            handle_floating_menu_event(app, event.id().as_ref());
+            let id = event.id().as_ref();
+            handle_floating_menu_event(app, id);
+            handle_timer_menu_event(app, id);
         })
         .manage(initial_state)
         .setup(move |app| {
@@ -92,16 +97,19 @@ pub fn run() {
 
             // 浮窗默认出现在主屏右上角（配置里先隐藏，避免左上角闪一下）
             position_floating_top_right(app.handle());
+            // 计时浮窗默认停在待办浮窗正下方，同样保持隐藏
+            timer::position_timer_window(app.handle());
 
             // 托盘菜单
             let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
             let quick_add = MenuItem::with_id(app, "quick-add", "快速添加", true, None::<&str>)?;
             let floating = MenuItem::with_id(app, "floating", "显示浮窗", true, None::<&str>)?;
+            let timer_show = MenuItem::with_id(app, "timer-show", "显示计时悬浮窗", true, None::<&str>)?;
             let overview = MenuItem::with_id(app, "overview", "显示总览", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
-                &[&show, &quick_add, &floating, &overview, &quit],
+                &[&show, &quick_add, &floating, &timer_show, &overview, &quit],
             )?;
             TrayIconBuilder::with_id("main-tray")
                 .icon(app.default_window_icon().unwrap().clone())
@@ -118,6 +126,7 @@ pub fn run() {
                             let _ = w.set_focus();
                         }
                     }
+                    "timer-show" => timer::menu_show(app),
                     "overview" => {
                         if let Some(w) = app.get_webview_window("overview") {
                             let _ = w.show();
@@ -172,8 +181,9 @@ pub fn run() {
                 eprintln!("注册 Ctrl+Alt+Shift+F 失败: {e}");
             }
 
-            // 提醒调度线程
+            // 提醒调度线程 + 计时引擎广播线程
             scheduler::spawn(app.handle().clone());
+            timer::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -197,6 +207,20 @@ pub fn run() {
             commands::show_floating_menu,
             commands::notify,
             commands::show_main_window,
+            timer::timer_state,
+            timer::timer_focus_start,
+            timer::timer_focus_toggle,
+            timer::timer_focus_reset,
+            timer::timer_countdown_start,
+            timer::timer_countdown_toggle,
+            timer::timer_countdown_stop,
+            timer::timer_toggle,
+            timer::timer_set_style,
+            timer::timer_show_window,
+            timer::timer_hide_window,
+            timer::show_timer_menu,
+            update::check_update,
+            update::app_version,
             commands::vault_load,
             commands::vault_save,
             commands::vault_clear
@@ -279,6 +303,18 @@ fn handle_floating_menu_event(app: &tauri::AppHandle, id: &str) {
             };
             let _ = app.emit("xqnote:floating-menu", payload);
         }
+    }
+}
+
+fn handle_timer_menu_event(app: &tauri::AppHandle, id: &str) {
+    match id {
+        "tm-toggle" => timer::menu_toggle(app),
+        "tm-reset" => timer::menu_reset(app),
+        "tm-style-capsule" => timer::menu_set_style(app, timer::STYLE_CAPSULE),
+        "tm-style-rings" => timer::menu_set_style(app, timer::STYLE_RINGS),
+        "tm-open" => show_main(app),
+        "tm-hide" => timer::hide_timer_window(app),
+        _ => {}
     }
 }
 

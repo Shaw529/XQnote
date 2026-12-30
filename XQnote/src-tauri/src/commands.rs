@@ -799,6 +799,7 @@ mod tests {
         AppState {
             data_dir: Mutex::new(dir.clone()),
             fired_reminders: Mutex::new(HashSet::new()),
+            timer: Mutex::new(crate::timer::TimerEngine::new()),
         }
     }
 

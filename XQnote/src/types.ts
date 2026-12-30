@@ -30,6 +30,61 @@ export function normalizeFloatingStyle(style: unknown): FloatingStyle {
   return FLOATING_STYLES.includes(style as FloatingStyle) ? (style as FloatingStyle) : 'dynamic'
 }
 
+/** 计时浮窗样式：灵动胶囊 / 活动圆环 */
+export interface UpdateAsset {
+  name: string
+  downloadUrl: string
+  size: number
+}
+
+export interface UpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  releaseName: string
+  releaseNotes: string
+  releaseUrl: string
+  downloadUrl: string | null
+  publishedAt: string
+  assets: UpdateAsset[]
+}
+
+export type TimerStyle = 'capsule' | 'rings'
+export type TimerActive = 'focus' | 'countdown'
+export type FocusPhase = 'work' | 'break'
+
+export interface FocusTimerState {
+  phase: FocusPhase
+  workMinutes: number
+  breakMinutes: number
+  remainingSecs: number
+  totalSecs: number
+  running: boolean
+  started: boolean
+}
+
+export interface CountdownTimerState {
+  name: string
+  repeat: Repeat
+  targetMs: number
+  remainingSecs: number
+  totalSecs: number
+  running: boolean
+  finished: boolean
+  started: boolean
+}
+
+export interface TimerStateSnapshot {
+  style: TimerStyle
+  active: TimerActive
+  focus: FocusTimerState
+  countdown: CountdownTimerState
+}
+
+export function normalizeTimerStyle(style: unknown): TimerStyle {
+  return style === 'rings' ? 'rings' : 'capsule'
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark' | 'system'
   skin: Skin // 配色皮肤（与浅/深色独立叠加）

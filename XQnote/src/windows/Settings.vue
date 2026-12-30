@@ -4,6 +4,7 @@ import { store, actions, applyTheme } from '../store'
 import { applyLanguage, t } from '../i18n'
 import { FLOATING_STYLES, normalizeFloatingStyle, type AppSettings, type FloatingStyle } from '../types'
 import * as api from '../api'
+import { updateStore, checkForUpdates, loadCurrentVersion, updateErrorKey } from '../utils/update'
 import AppIcon from '../components/AppIcon.vue'
 
 type ToolAction = 'overview' | 'pomodoro' | 'export' | 'import'
@@ -130,6 +131,29 @@ async function openDataDir() {
   }
 }
 
+async function checkNow() {
+  if (updateStore.checking) return
+  await checkForUpdates({ force: true })
+}
+
+function updateDateText(value: string): string {
+  if (!value) return ''
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function openUpdateDownload() {
+  const url = updateStore.info?.downloadUrl || updateStore.info?.releaseUrl
+  if (url) void api.openExternalUrl(url).catch((e) => { message.value = String(e) })
+}
+
+function openReleasePage() {
+  const url = updateStore.info?.releaseUrl
+  if (url) void api.openExternalUrl(url).catch((e) => { message.value = String(e) })
+}
+
 async function changeDir() {
   if (!newDir.value.trim()) return
   try {
@@ -144,6 +168,7 @@ async function changeDir() {
 
 onMounted(async () => {
   applyTheme()
+  if (!updateStore.currentVersion) void loadCurrentVersion()
   try {
     dataDir.value = await api.dataDir()
   } catch {
@@ -291,6 +316,34 @@ onMounted(async () => {
         <label>{{ t('changeDir') }}</label>
         <input v-model="newDir" placeholder="D:\XQnote\data" />
         <button class="mini" @click="changeDir">{{ t('changeDir') }}</button>
+      </div>
+
+      <div class="set-section">{{ t('aboutUpdate') }}</div>
+      <div class="about-card">
+        <div class="about-line">
+          <span class="about-label">{{ t('currentVersion') }}</span>
+          <b class="about-version">v{{ updateStore.currentVersion || '—' }}</b>
+          <span class="spacer" />
+          <button class="mini" :disabled="updateStore.checking" @click="checkNow">
+            {{ updateStore.checking ? t('updateChecking') : t('checkUpdate') }}
+          </button>
+        </div>
+        <div v-if="updateStore.error && !updateStore.checking" class="update-status err">{{ t(updateErrorKey(updateStore.error)) }}</div>
+        <template v-else-if="updateStore.info">
+          <div v-if="updateStore.info.hasUpdate" class="update-found">
+            <div class="update-found-head">
+              <b>{{ t('updateFound', { version: updateStore.info.latestVersion }) }}</b>
+              <span v-if="updateDateText(updateStore.info.publishedAt)" class="hint">{{ updateDateText(updateStore.info.publishedAt) }}</span>
+            </div>
+            <p v-if="updateStore.info.releaseNotes" class="update-notes">{{ updateStore.info.releaseNotes }}</p>
+            <div class="update-actions">
+              <button class="primary" @click="openUpdateDownload">{{ t('downloadUpdate') }}</button>
+              <button class="mini" @click="openReleasePage">{{ t('viewRelease') }}</button>
+            </div>
+          </div>
+          <div v-else class="update-status ok">{{ t('updateUpToDate') }}</div>
+        </template>
+        <div v-else class="hint">{{ t('updateAutoHint') }}</div>
       </div>
 
       <div class="set-actions">
@@ -477,4 +530,42 @@ onMounted(async () => {
   background: #143c35;
   box-shadow: 7px 0 0 #143c35;
 }
+
+/* ---- 关于与更新 ---- */
+.about-card {
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: var(--glass-bg);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.about-line { display: flex; align-items: center; gap: 8px; }
+.about-label { font-size: 12px; color: var(--hint, var(--fg)); opacity: 0.75; }
+.about-version { font-size: 13px; font-variant-numeric: tabular-nums; }
+.about-card .mini:disabled { opacity: 0.55; cursor: default; }
+.update-status { font-size: 12px; }
+.update-status.ok { color: var(--accent); }
+.update-status.err { color: var(--danger); }
+.update-found { display: flex; flex-direction: column; gap: 7px; }
+.update-found-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.update-found-head b { color: var(--accent); }
+.update-notes {
+  margin: 0;
+  max-height: 112px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg);
+  opacity: 0.85;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.update-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.update-actions .primary { padding: 6px 14px; font-size: 12px; }
 </style>

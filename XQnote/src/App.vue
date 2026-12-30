@@ -2,9 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { store, actions, sortTodos } from './store'
 import type { SortMode } from './store'
-import type { Todo } from './types'
+import type { Todo, FocusTimerState, CountdownTimerState } from './types'
 import { t } from './i18n'
 import * as api from './api'
+import { timerStore, initTimerSync, disposeTimerSync } from './utils/timerSync'
+import { formatClock, timerRemainingRatio } from './utils/timer'
+import { updateStore, updateAvailable, dismissUpdate, initUpdateCheck } from './utils/update'
 import { shiftDate as shiftDateStr, weekDates, weekdayName } from './utils/date'
 import Settings from './windows/Settings.vue'
 import Pomodoro from './windows/Pomodoro.vue'
@@ -114,7 +117,58 @@ const strip = computed(() => {
 })
 const dayTodos = computed(() => store.todos.filter((x) => x.date === selectedDate.value && !x.parentId))
 const dayDone = computed(() => dayTodos.value.filter((x) => x.done).length)
+const dayPending = computed(() => Math.max(0, dayTodos.value.length - dayDone.value))
 const allTotal = computed(() => store.todos.length)
+
+/** ---- 顶部快捷卡：实时展示专注 / 倒计时（状态来自 Rust 计时引擎） ---- */
+const DEFAULT_FOCUS_TIMER: FocusTimerState = {
+  phase: 'work', workMinutes: 25, breakMinutes: 5,
+  remainingSecs: 25 * 60, totalSecs: 25 * 60, running: false, started: false,
+}
+const DEFAULT_COUNTDOWN_TIMER: CountdownTimerState = {
+  name: '', repeat: 'none', targetMs: 0,
+  remainingSecs: 0, totalSecs: 0, running: false, finished: false, started: false,
+}
+const timerSnapshot = computed(() => timerStore.snapshot)
+const focusTimer = computed<FocusTimerState>(() => timerSnapshot.value?.focus ?? DEFAULT_FOCUS_TIMER)
+const countdownTimer = computed<CountdownTimerState>(() => timerSnapshot.value?.countdown ?? DEFAULT_COUNTDOWN_TIMER)
+
+const focusCardLive = computed(() => focusTimer.value.started)
+const focusCardRunning = computed(() => focusCardLive.value && focusTimer.value.running)
+const focusCardTime = computed(() =>
+  formatClock(focusCardLive.value ? focusTimer.value.remainingSecs : focusTimer.value.workMinutes * 60),
+)
+const focusCardLabel = computed(() => {
+  if (!focusCardLive.value) return t('startFocus')
+  return focusTimer.value.phase === 'break' ? t('break') : t('work')
+})
+const focusCardSub = computed(() => {
+  if (!focusCardLive.value) return t('timerFocusPreset', { min: focusTimer.value.workMinutes })
+  return focusCardRunning.value ? t('timerRunning') : t('timerPaused')
+})
+const focusCardPercent = computed(() => {
+  if (!focusCardLive.value) return 100
+  return timerRemainingRatio(focusTimer.value.remainingSecs, focusTimer.value.totalSecs) * 100
+})
+
+const countdownCardLive = computed(() => countdownTimer.value.started)
+const countdownCardRunning = computed(() => countdownCardLive.value && countdownTimer.value.running)
+const countdownCardTime = computed(() =>
+  countdownCardLive.value ? formatClock(countdownTimer.value.remainingSecs) : '--:--',
+)
+const countdownCardLabel = computed(() => {
+  if (!countdownCardLive.value) return t('countdown')
+  return countdownTimer.value.name.trim() || t('countdown')
+})
+const countdownCardSub = computed(() => {
+  if (!countdownCardLive.value) return t('countdownHint')
+  if (countdownTimer.value.finished) return t('timerFinished')
+  return countdownCardRunning.value ? t('timerRunning') : t('timerPaused')
+})
+const countdownCardPercent = computed(() => {
+  if (!countdownCardLive.value) return 0
+  return timerRemainingRatio(countdownTimer.value.remainingSecs, countdownTimer.value.totalSecs) * 100
+})
 
 /** 日期条指示灯：该日期仍有未完成时显示 */
 function hasUnfinished(date: string): boolean {
@@ -379,10 +433,18 @@ function onKeydown(e: KeyboardEvent) {
     if (detailTodo.value) closeDetail()
     dataMode.value = null
     showCountdown.value = false
+    showPomodoro.value = false
   }
 }
 
+function openUpdateDownload() {
+  const url = updateStore.info?.downloadUrl || updateStore.info?.releaseUrl
+  if (url) void api.openExternalUrl(url).catch(() => undefined)
+}
+
 onMounted(() => {
+  void initTimerSync()
+  initUpdateCheck()
   window.addEventListener('xqnote:quick-add', onQuickAddEvent)
   window.addEventListener('xqnote:open-settings', onOpenSettingsEvent)
   window.addEventListener('keydown', onKeydown)
@@ -402,6 +464,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', onResize)
   stripObserver?.disconnect()
   stripObserver = null
+  disposeTimerSync()
 })
 </script>
 
@@ -428,14 +491,57 @@ onUnmounted(() => {
       </button>
     </header>
 
+    <div v-if="updateAvailable" class="update-banner" role="status">
+      <AppIcon name="sparkles" :size="15" />
+      <span class="ub-text">{{ t('updateBanner', { version: updateStore.info?.latestVersion || '' }) }}</span>
+      <button class="ub-action" @click="openUpdateDownload">{{ t('updateView') }}</button>
+      <button class="ub-close" :aria-label="t('close')" :title="t('close')" @click="dismissUpdate"><AppIcon name="x" :size="13" /></button>
+    </div>
+
     <section class="quick-bar">
-      <button class="quick-card focus-card" @click="showPomodoro = true">
-        <AppIcon name="timer" :size="18" />
-        <span>{{ t('startFocus') }}</span>
+      <button
+        class="quick-card timer-quick focus-card"
+        :class="{
+          live: focusCardLive,
+          running: focusCardRunning,
+          break: focusCardLive && focusTimer.phase === 'break',
+          paused: focusCardLive && !focusCardRunning,
+        }"
+        :title="`${focusCardLabel} · ${focusCardTime}`"
+        @click="showPomodoro = true"
+      >
+        <span class="qc-head">
+          <AppIcon name="timer" :size="14" />
+          <span class="qc-label">{{ focusCardLabel }}</span>
+          <i v-if="focusCardLive" class="qc-dot" aria-hidden="true" />
+        </span>
+        <b class="qc-time">{{ focusCardTime }}</b>
+        <span class="qc-sub">{{ focusCardSub }}</span>
+        <span v-if="focusCardLive" class="qc-bar" aria-hidden="true">
+          <i :style="{ width: `${focusCardPercent}%` }" />
+        </span>
       </button>
-      <button class="quick-card focus-card" @click="showCountdown = true">
-        <AppIcon name="clock" :size="18" />
-        <span>{{ t('countdown') }}</span>
+      <button
+        class="quick-card timer-quick countdown-card"
+        :class="{
+          live: countdownCardLive,
+          running: countdownCardRunning,
+          finished: countdownCardLive && countdownTimer.finished,
+          paused: countdownCardLive && !countdownCardRunning && !countdownTimer.finished,
+        }"
+        :title="`${countdownCardLabel} · ${countdownCardTime}`"
+        @click="showCountdown = true"
+      >
+        <span class="qc-head">
+          <AppIcon name="clock" :size="14" />
+          <span class="qc-label">{{ countdownCardLabel }}</span>
+          <i v-if="countdownCardLive" class="qc-dot" aria-hidden="true" />
+        </span>
+        <b class="qc-time">{{ countdownCardTime }}</b>
+        <span class="qc-sub">{{ countdownCardSub }}</span>
+        <span v-if="countdownCardLive" class="qc-bar" aria-hidden="true">
+          <i :style="{ width: `${countdownCardPercent}%` }" />
+        </span>
       </button>
       <button
         class="quick-card stat-card"
@@ -443,8 +549,11 @@ onUnmounted(() => {
         :title="t('backToday')"
         @click="backToToday"
       >
-        <span class="hint">{{ selectedDate === store.today ? t('todayDone') : t('backToday') }}</span>
-        <b>{{ dayDone }} / {{ dayTodos.length }}</b>
+        <span class="qc-head">
+          <span class="qc-label">{{ selectedDate === store.today ? t('todayDone') : t('backToday') }}</span>
+        </span>
+        <b class="qc-time qc-stat">{{ dayDone }}<small> / {{ dayTodos.length }}</small></b>
+        <span class="qc-sub">{{ t('pendingLabel') }} {{ dayPending }}</span>
       </button>
     </section>
 

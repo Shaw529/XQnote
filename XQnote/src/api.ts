@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Todo, AppSettings, FloatingStyle } from './types'
+import type { Todo, AppSettings, FloatingStyle, TimerStateSnapshot, TimerStyle, TimerActive, Repeat, UpdateInfo } from './types'
 
 /** 浏览器预览（非 Tauri）下降级到 localStorage，便于无桌面环境调试与自动化测试 */
 const LOCAL_KEY = 'xqnote:preview-data'
@@ -319,6 +319,90 @@ export async function notify(title: string, body: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 计时器（专注 / 倒计时）：状态由 Rust 引擎统一维护并广播给各窗口
+// ---------------------------------------------------------------------------
+
+function previewTimerSnapshot(): TimerStateSnapshot {
+  const total = 25 * 60
+  return {
+    style: 'capsule',
+    active: 'focus',
+    focus: {
+      phase: 'work', workMinutes: 25, breakMinutes: 5,
+      remainingSecs: total, totalSecs: total, running: false, started: false,
+    },
+    countdown: {
+      name: '', repeat: 'none', targetMs: 0,
+      remainingSecs: 0, totalSecs: 0, running: false, finished: false, started: false,
+    },
+  }
+}
+
+function requireTauriTimer(): void {
+  if (!isTauri()) throw new Error('preview')
+}
+
+export async function getTimerState(): Promise<TimerStateSnapshot> {
+  if (!isTauri()) return previewTimerSnapshot()
+  return invoke('timer_state')
+}
+export async function timerFocusStart(workMinutes: number, breakMinutes: number): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_focus_start', { workMinutes, breakMinutes })
+}
+export async function timerFocusToggle(): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_focus_toggle')
+}
+export async function timerFocusReset(): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_focus_reset')
+}
+export async function timerCountdownStart(name: string, targetMs: number, repeat: Repeat): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_countdown_start', { name, targetMs, repeat })
+}
+export async function timerCountdownToggle(): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_countdown_toggle')
+}
+export async function timerCountdownStop(): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_countdown_stop')
+}
+/** 计时浮窗点击：暂停/继续当前活动计时（专注空闲时直接开始） */
+export async function timerToggle(): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_toggle')
+}
+export async function timerSetStyle(style: TimerStyle): Promise<TimerStateSnapshot> {
+  requireTauriTimer()
+  return invoke('timer_set_style', { style })
+}
+export async function timerShowWindow(): Promise<void> {
+  if (!isTauri()) return
+  return invoke('timer_show_window')
+}
+export async function timerHideWindow(): Promise<void> {
+  if (!isTauri()) return
+  return invoke('timer_hide_window')
+}
+
+export interface TimerMenuState {
+  style: TimerStyle
+  active: TimerActive
+  running: boolean
+  finished: boolean
+  started: boolean
+}
+
+/** 计时浮窗右键原生菜单（暂停/继续、重置/结束、样式、打开主窗、隐藏） */
+export async function showTimerMenu(state: TimerMenuState): Promise<void> {
+  if (!isTauri()) return
+  return invoke('show_timer_menu', { ...state })
+}
+
+// ---------------------------------------------------------------------------
 // 密码箱：只传输/存储前端加密后的密文，密码与明文绝不经过这里
 // ---------------------------------------------------------------------------
 
@@ -343,4 +427,40 @@ export async function clearVault(): Promise<void> {
     return
   }
   return invoke('vault_clear')
+}
+
+// ---------------------------------------------------------------------------
+// 版本更新检查（GitHub Releases）
+// ---------------------------------------------------------------------------
+
+const PREVIEW_VERSION = '1.1.0'
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauri()) return PREVIEW_VERSION
+  return invoke('app_version')
+}
+
+export async function checkUpdate(): Promise<UpdateInfo> {
+  if (!isTauri()) {
+    return {
+      currentVersion: PREVIEW_VERSION,
+      latestVersion: PREVIEW_VERSION,
+      hasUpdate: false,
+      releaseName: `XQnote v${PREVIEW_VERSION}`,
+      releaseNotes: '',
+      releaseUrl: 'https://github.com/Shaw529/XQnote/releases',
+      downloadUrl: null,
+      publishedAt: '',
+      assets: [],
+    }
+  }
+  return invoke('check_update')
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauri()) {
+    if (typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer')
+    return
+  }
+  return invoke('plugin:opener|open_url', { url })
 }

@@ -1,6 +1,7 @@
 import { createApp, defineComponent, h } from 'vue'
 import App from './App.vue'
 import Floating from './windows/Floating.vue'
+import TimerWidget from './windows/TimerWidget.vue'
 import Overview from './windows/Overview.vue'
 import Settings from './windows/Settings.vue'
 import Pomodoro from './windows/Pomodoro.vue'
@@ -24,6 +25,7 @@ async function detectWindow(): Promise<string> {
 const roots: Record<string, unknown> = {
   main: App,
   floating: Floating,
+  timer: TimerWidget,
   overview: Overview,
   settings: Settings,
   pomodoro: Pomodoro,
@@ -40,8 +42,8 @@ async function hideCurrentWindow() {
 
 async function bootstrap() {
   const label = await detectWindow()
-  // 浮窗气泡需要透明底（圆角外露出桌面），在首帧前打标，避免闪现渐变背景
-  if (label === 'floating') document.documentElement.dataset.window = 'floating'
+  // 浮窗气泡 / 计时浮窗需要透明底（圆角外露出桌面），在首帧前打标，避免闪现渐变背景
+  if (label === 'floating' || label === 'timer') document.documentElement.dataset.window = label
   const Comp = roots[label] ?? App
   // 各子窗口的 ✕ 关闭按钮统一隐藏当前窗口；主窗口 App.vue 不使用 close 事件
   const Root = defineComponent({

@@ -1,99 +1,156 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { applyTheme } from '../store'
 import { t } from '../i18n'
 import * as api from '../api'
-import { playReminderSound } from '../utils/sound'
+import { timerStore, initTimerSync, applyTimerSnapshot } from '../utils/timerSync'
+import { formatClock, timerRemainingRatio } from '../utils/timer'
+import type { FocusPhase, TimerStateSnapshot } from '../types'
 import AppIcon from '../components/AppIcon.vue'
+import TimerRing from '../components/TimerRing.vue'
 
-defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'close'): void }>()
 
-type Phase = 'work' | 'break'
 const workMinutes = ref(25)
 const breakMinutes = ref(5)
-const phase = ref<Phase>('work')
-const remaining = ref(workMinutes.value * 60)
-const running = ref(false)
-let timer: number | null = null
+const busy = ref(false)
+const error = ref('')
 
-const mmss = computed(() => {
-  const m = Math.floor(remaining.value / 60)
-  const s = remaining.value % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+const focus = computed(() => timerStore.snapshot?.focus ?? null)
+const live = computed(() => Boolean(focus.value?.started))
+const phase = computed<FocusPhase>(() => (focus.value?.started ? focus.value.phase : 'work'))
+const running = computed(() => Boolean(focus.value?.started && focus.value.running))
+const remaining = computed(() => (live.value && focus.value ? focus.value.remainingSecs : workMinutes.value * 60))
+const total = computed(() => (live.value && focus.value ? focus.value.totalSecs : Math.max(1, workMinutes.value * 60)))
+const ratio = computed(() => timerRemainingRatio(remaining.value, total.value))
+const timeText = computed(() => formatClock(remaining.value))
+const phaseLabel = computed(() => {
+  if (!live.value) return t('pomodoro')
+  return phase.value === 'break' ? t('break') : t('work')
 })
-const label = computed(() => (phase.value === 'work' ? t('work') : t('break')))
-const emoji = computed(() => {
-  if (!running.value) return '⏸️'
-  const total = (phase.value === 'work' ? workMinutes.value : breakMinutes.value) * 60
-  const ratio = remaining.value / total
-  return ratio > 0.6 ? '😄' : ratio > 0.3 ? '🙂' : ratio > 0.1 ? '😮' : '😵'
-})
+const stateText = computed(() => (running.value ? t('timerRunning') : t('timerPaused')))
 
-function resetTimer(p: Phase = 'work') {
-  phase.value = p
-  remaining.value = (p === 'work' ? workMinutes.value : breakMinutes.value) * 60
+// 仅在未开始（配置模式）时同步引擎里的默认时长：首次加载 / 重置后回填
+watch(
+  () => [focus.value?.started, focus.value?.workMinutes, focus.value?.breakMinutes] as const,
+  () => {
+    const f = focus.value
+    if (!f || f.started) return
+    if (f.workMinutes >= 1 && f.workMinutes <= 180) workMinutes.value = f.workMinutes
+    if (f.breakMinutes >= 1 && f.breakMinutes <= 60) breakMinutes.value = f.breakMinutes
+  },
+  { immediate: true },
+)
+
+function clampDraft() {
+  const w = Number(workMinutes.value)
+  const b = Number(breakMinutes.value)
+  workMinutes.value = Number.isFinite(w) ? Math.min(180, Math.max(1, Math.round(w))) : 25
+  breakMinutes.value = Number.isFinite(b) ? Math.min(60, Math.max(1, Math.round(b))) : 5
 }
 
-watch([workMinutes, breakMinutes], () => {
-  if (!running.value) resetTimer(phase.value)
-})
-
-function tick() {
-  if (remaining.value > 0) remaining.value--
-  if (remaining.value > 0) return
-  const finished = phase.value
-  playReminderSound()
-  void api.notify(t('pomodoro'), finished === 'work' ? t('break') : t('work'))
-  resetTimer(finished === 'work' ? 'break' : 'work')
+async function run(action: () => Promise<TimerStateSnapshot>) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    applyTimerSnapshot(await action())
+  } catch {
+    error.value = t('timerActionFailed')
+  } finally {
+    busy.value = false
+  }
 }
 
-function toggle() {
-  running.value = !running.value
+function startFocus() {
+  clampDraft()
+  void run(() => api.timerFocusStart(workMinutes.value, breakMinutes.value))
 }
-function reset() {
-  running.value = false
-  resetTimer('work')
+function toggleFocus() {
+  void run(() => api.timerFocusToggle())
+}
+function resetFocus() {
+  void run(() => api.timerFocusReset())
 }
 
 onMounted(() => {
   applyTheme()
-  timer = window.setInterval(() => {
-    if (running.value) tick()
-  }, 1000)
-})
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer)
+  void initTimerSync()
 })
 </script>
 
 <template>
-  <div class="overlay-mask" @click.self="$emit('close')">
-    <div class="pomodoro">
-      <div class="pd-head"><b>{{ t('pomodoro') }}</b><div class="spacer" /><button class="icon-btn" :aria-label="t('close')" @click="$emit('close')"><AppIcon name="x" /></button></div>
-      <div class="pd-emoji">{{ emoji }}</div>
-      <div class="pd-phase" :class="phase">{{ label }}</div>
-      <div class="pd-clock">{{ mmss }}</div>
-      <div class="pd-durations">
-        <label>{{ t('focusMinutes') }} <input v-model.number="workMinutes" type="number" min="1" max="180" /></label>
-        <label>{{ t('breakMinutes') }} <input v-model.number="breakMinutes" type="number" min="1" max="60" /></label>
+  <div class="overlay-mask" @click.self="emit('close')">
+    <section
+      class="timer-dialog pd-dialog"
+      :class="[`phase-${phase}`, { 'is-live': live, 'is-paused': live && !running }]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pd-title"
+      @keydown.esc.stop="emit('close')"
+    >
+      <header class="td-head">
+        <div class="td-title">
+          <span class="td-badge"><AppIcon name="timer" :size="15" /></span>
+          <b id="pd-title">{{ t('pomodoro') }}</b>
+        </div>
+        <button class="icon-btn td-close" type="button" :aria-label="t('close')" @click="emit('close')">
+          <AppIcon name="x" :size="16" />
+        </button>
+      </header>
+
+      <div class="td-stage">
+        <TimerRing :progress="ratio" :size="176" :stroke="12" color="currentColor" track="var(--td-track)">
+          <span class="td-time">{{ timeText }}</span>
+          <span class="td-phase">{{ phaseLabel }}</span>
+        </TimerRing>
       </div>
-      <div class="pd-controls">
-        <button class="primary" @click="toggle">{{ running ? t('pause') : t('start') }}</button>
-        <button @click="reset">{{ t('reset') }}</button>
+
+      <div class="td-status" :class="{ live }">
+        <span class="td-dot" aria-hidden="true" />
+        <span>{{ live ? `${phaseLabel} · ${stateText}` : t('pomodoroHint') }}</span>
       </div>
-    </div>
+
+      <div v-if="!live" class="pd-durations">
+        <label class="duration-chip">
+          <span>{{ t('focusMinutes') }}</span>
+          <input v-model.number="workMinutes" type="number" min="1" max="180" inputmode="numeric" />
+        </label>
+        <label class="duration-chip">
+          <span>{{ t('breakMinutes') }}</span>
+          <input v-model.number="breakMinutes" type="number" min="1" max="60" inputmode="numeric" />
+        </label>
+      </div>
+
+      <div class="td-actions">
+        <template v-if="!live">
+          <button class="primary td-main-btn" type="button" :disabled="busy" @click="startFocus">
+            <AppIcon name="play" :size="16" />
+            <span>{{ t('startFocus') }}</span>
+          </button>
+        </template>
+        <template v-else>
+          <button class="primary td-main-btn" type="button" :disabled="busy" @click="toggleFocus">
+            <AppIcon :name="running ? 'pause' : 'play'" :size="16" />
+            <span>{{ running ? t('pause') : t('continueTimer') }}</span>
+          </button>
+          <button class="td-ghost" type="button" :disabled="busy" @click="resetFocus">
+            <AppIcon name="reset" :size="15" />
+            <span>{{ t('reset') }}</span>
+          </button>
+        </template>
+      </div>
+
+      <p v-if="error" class="td-error" role="alert">{{ error }}</p>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.pomodoro { background: var(--glass-strong); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-border); color: var(--fg); border-radius: 20px; padding: 22px; width: min(360px, 92vw); text-align: center; box-shadow: var(--glass-shadow); }
-.pd-head { display: flex; align-items: center; margin-bottom: 6px; }
-.pd-emoji { font-size: 36px; transition: transform .3s ease; }
-.pd-phase { font-size: 13px; color: var(--fg-dim); }
-.pd-phase.work { color: var(--accent); }
-.pd-phase.break { color: #4fc47f; }
-.pd-clock { font-size: 56px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 6px 0 12px; }
-.pd-durations { display: flex; gap: 10px; justify-content: center; font-size: 12px; color: var(--fg-dim); margin-bottom: 14px; }
-.pd-durations input { width: 54px; padding: 3px 5px; margin-left: 4px; }
-.pd-controls { display: flex; gap: 8px; justify-content: center; }
+.pd-dialog {
+  --td-accent: var(--accent);
+  --td-track: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.pd-dialog.phase-break { --td-accent: #16a34a; }
+.pd-dialog.is-paused { --td-accent: var(--fg-dim); }
 </style>
