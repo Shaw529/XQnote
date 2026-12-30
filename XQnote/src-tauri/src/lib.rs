@@ -65,6 +65,10 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        // 单实例必须最先注册：重复启动时只唤起已有实例的主窗口
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(

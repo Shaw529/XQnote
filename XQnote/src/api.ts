@@ -433,7 +433,7 @@ export async function clearVault(): Promise<void> {
 // 版本更新检查（GitHub Releases）
 // ---------------------------------------------------------------------------
 
-const PREVIEW_VERSION = '1.1.0'
+const PREVIEW_VERSION = '1.1.1'
 
 export async function getAppVersion(): Promise<string> {
   if (!isTauri()) return PREVIEW_VERSION
